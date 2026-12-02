@@ -135,11 +135,33 @@ function getOrSynthesizeMis(
   };
 }
 
-import { downloadMisWeeklyPdf } from '@/lib/mis/directPdf';
+import { downloadMisMonthlyRangePdf, downloadMisWeeklyPdf } from '@/lib/mis/directPdf';
 
-async function downloadMisPdf(person: MisPersonView, portalMis: number) {
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function getMonthRange(year: number, month1To12: number) {
+  const monthStr = String(month1To12).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+  return {
+    monthKey: `${year}-${monthStr}`,
+    monthStart: `${year}-${monthStr}-01`,
+    monthEnd: `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`,
+    monthName: MONTHS[month1To12 - 1] || 'Month',
+    year,
+  };
+}
+
+async function downloadMisPdf(
+  person: MisPersonView,
+  portalMis: number,
+  monthlyMeta?: { monthStart: string; monthEnd: string; monthName: string; year: number } | null,
+) {
   try {
-    await downloadMisWeeklyPdf(person as any, portalMis);
+    if (monthlyMeta) {
+      await downloadMisMonthlyRangePdf(person as any, monthlyMeta);
+    } else {
+      await downloadMisWeeklyPdf(person as any, portalMis);
+    }
   } catch (err) {
     console.error('Failed to generate PDF:', err);
   }
@@ -190,19 +212,38 @@ export default function ScoresClient({
     setMounted(true);
   }, []);
 
+  const todayKey = indiaTodayKey();
+  const currentYear = Number(todayKey.slice(0, 4));
+  const currentMonth = Number(todayKey.slice(5, 7));
+  const [periodMode, setPeriodMode] = useState<'weekly' | 'monthly'>('weekly');
+  const [monthYear, setMonthYear] = useState(currentMonth === 1 ? currentYear - 1 : currentYear);
+  const [monthNum, setMonthNum] = useState(currentMonth === 1 ? 12 : currentMonth - 1);
+
   const weekOptions = useMemo(() => listRecentMisWeeks(16), []);
   const defaultWeek = useMemo(() => getPreviousMisWeekPeriod(), []);
   const [weekStart, setWeekStart] = useState(() => defaultWeek.weekStart);
   const [calendarDate, setCalendarDate] = useState(() => defaultWeek.weekEnd);
   const nameBoxRef = useRef<HTMLDivElement>(null);
-  const weekCacheKey = JSON.stringify([viewerRole, currentUid, weekStart]);
 
   const selectedWeekMeta = useMemo(() => getMisWeekPeriod(weekStart || defaultWeek.weekStart), [weekStart, defaultWeek.weekStart]);
-  const isCurrentWeek = weekOptions[0]?.weekKey === selectedWeekMeta.weekKey;
+  const selectedMonthMeta = useMemo(() => getMonthRange(monthYear, monthNum), [monthYear, monthNum]);
+  const activePeriod = useMemo(
+    () => periodMode === 'monthly'
+      ? {
+          weekStart: selectedMonthMeta.monthStart,
+          weekEnd: selectedMonthMeta.monthEnd,
+          weekKey: selectedMonthMeta.monthKey,
+          weekNumber: 0,
+        }
+      : selectedWeekMeta,
+    [periodMode, selectedMonthMeta, selectedWeekMeta],
+  );
+  const weekCacheKey = JSON.stringify([viewerRole, currentUid, periodMode, activePeriod.weekStart, activePeriod.weekEnd]);
+  const isCurrentWeek = periodMode === 'weekly' && weekOptions[0]?.weekKey === selectedWeekMeta.weekKey;
 
   const filteredTaskItems = useMemo(() => {
-    if (!weekStart) return taskItems;
-    const { weekStart: start, weekEnd: end } = selectedWeekMeta;
+    if (!activePeriod.weekStart) return taskItems;
+    const { weekStart: start, weekEnd: end } = activePeriod;
     return taskItems.filter(task => {
       const tWeekStart = task.weekStart ? indiaDateKey(task.weekStart) : null;
       if (tWeekStart && tWeekStart === start) return true;
@@ -218,7 +259,7 @@ export default function ScoresClient({
 
       return false;
     });
-  }, [taskItems, weekStart, selectedWeekMeta]);
+  }, [taskItems, activePeriod]);
 
   useEffect(() => {
     setTaskItems(tasks);
@@ -227,7 +268,7 @@ export default function ScoresClient({
   useEffect(() => {
     if (!selectedUser) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ scope: 'all', filter: 'true', assignedTo: selectedUser, weekStart: selectedWeekMeta.weekStart, weekEnd: selectedWeekMeta.weekEnd, excludeRecurring: 'true', limit: '100' });
+    const params = new URLSearchParams({ scope: 'all', filter: 'true', assignedTo: selectedUser, weekStart: activePeriod.weekStart, weekEnd: activePeriod.weekEnd, excludeRecurring: 'true', limit: '100' });
     setIsFetchingUserTasks(true);
     fetch(`/api/tasks?${params}`, { signal: controller.signal })
       .then(response => response.json())
@@ -254,7 +295,7 @@ export default function ScoresClient({
         }
       });
     return () => controller.abort();
-  }, [selectedUser, selectedWeekMeta.weekStart, selectedWeekMeta.weekEnd]);
+  }, [selectedUser, activePeriod.weekStart, activePeriod.weekEnd]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -281,7 +322,7 @@ export default function ScoresClient({
   }, []);
 
   useEffect(() => {
-    if (!weekStart) return;
+    if (!activePeriod.weekStart) return;
 
     const cached = currentUid ? weeklyReports.get(weekCacheKey) : undefined;
     if (cached) {
@@ -298,7 +339,9 @@ export default function ScoresClient({
     setWeeklyTaskCounts(null);
     (async () => {
       try {
-        const params = new URLSearchParams({ mode: 'live', weekStart });
+        const params = periodMode === 'monthly'
+          ? new URLSearchParams({ mode: 'monthly', year: String(monthYear), month: String(monthNum) })
+          : new URLSearchParams({ mode: 'live', weekStart });
         if (forceMisRefresh.current) params.set('fresh', 'true');
         const res = await fetch(`/api/mis?${params.toString()}`, { signal });
         const json = await res.json();
@@ -326,9 +369,11 @@ export default function ScoresClient({
           if (row.uid) map[row.uid] = payload;
           if (row.name) map[`name:${String(row.name).trim().toLowerCase()}`] = payload;
         }
-        const label = json.meta?.weekStart && json.meta?.weekEnd
-          ? formatWeekLabel(json.meta.weekStart, json.meta.weekEnd)
-          : formatWeekLabel(selectedWeekMeta.weekStart, selectedWeekMeta.weekEnd);
+        const label = periodMode === 'monthly'
+          ? `${selectedMonthMeta.monthName} ${selectedMonthMeta.year} (${formatDmy(selectedMonthMeta.monthStart)} – ${formatDmy(selectedMonthMeta.monthEnd)})`
+          : json.meta?.weekStart && json.meta?.weekEnd
+            ? formatWeekLabel(json.meta.weekStart, json.meta.weekEnd)
+            : formatWeekLabel(selectedWeekMeta.weekStart, selectedWeekMeta.weekEnd);
         const counts = Array.isArray(json.meta?.taskCounts) ? json.meta.taskCounts as WeeklyTaskCount[] : null;
         setWeeklyTaskCounts(counts);
         if (currentUid && counts) weeklyReports.set(weekCacheKey, { map, weekLabel: label, counts });
@@ -342,7 +387,7 @@ export default function ScoresClient({
       }
     })();
     return () => controller.abort();
-  }, [weekStart, weekCacheKey, currentUid, selectedWeekMeta, misRefreshVersion]);
+  }, [periodMode, monthYear, monthNum, selectedMonthMeta, weekStart, weekCacheKey, currentUid, selectedWeekMeta, activePeriod.weekStart, misRefreshVersion]);
 
   function updateTask(updated?: TaskSerialized) {
     if (!updated) {
@@ -580,10 +625,14 @@ export default function ScoresClient({
     let downloaded = 0;
     try {
       for (const member of selected) {
-        const report = getOrSynthesizeMis(pdfByKey, member, selectedWeekMeta);
+        const report = getOrSynthesizeMis(pdfByKey, member, activePeriod as any);
         setPdfDownloadProgress(`Preparing ${downloaded + 1} of ${selected.length}: ${member.name}`);
         try {
-          await downloadMisWeeklyPdf(report);
+          if (periodMode === 'monthly') {
+            await downloadMisMonthlyRangePdf(report as any, selectedMonthMeta);
+          } else {
+            await downloadMisWeeklyPdf(report);
+          }
           downloaded += 1;
         } catch (error) {
           console.error(`Failed to download MIS PDF for ${member.name}:`, error);
@@ -653,7 +702,7 @@ export default function ScoresClient({
   const sortedScores = [...normalizedScores].sort((a, b) => (b.monthlyScore ?? 0) - (a.monthlyScore ?? 0));
 
   const scoresWithPdf = sortedScores.map(score => {
-    const pdf = getOrSynthesizeMis(pdfByKey, score, selectedWeekMeta);
+    const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
     return {
       ...score,
       pdfGapPercent: pdf?.gapPercent ?? null,
@@ -676,6 +725,7 @@ export default function ScoresClient({
     pdfWeekLabel,
     misLoading,
     isFetchingTasks: isFetchingUserTasks,
+    monthlyMeta: periodMode === 'monthly' ? selectedMonthMeta : null,
   };
 
   const dateFilterBar = (
@@ -723,58 +773,113 @@ export default function ScoresClient({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={selectPrevWeek}
-          title="Previous week"
-          className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
-        >
-          <ChevronLeft size={18} />
-        </button>
-
-        <select
-          value={selectedWeekMeta.weekStart}
-          onChange={e => onSelectWeekStart(e.target.value)}
-          className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-          aria-label="Select MIS week"
-        >
-          {weekOptions.map(w => (
-            <option key={w.weekKey} value={w.weekStart}>
-              {formatWeekLabel(w.weekStart, w.weekEnd)} {w.weekKey === defaultWeek.weekKey ? '(Current)' : ''}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
-          <Calendar size={16} className="shrink-0 text-gray-400" />
-          <input
-            type="date"
-            value={calendarDate}
-            max={defaultWeek.weekEnd}
-            onChange={e => onPickCalendarDate(e.target.value)}
-            className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
-            aria-label="MIS week date"
-          />
+        <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+          <button
+            type="button"
+            onClick={() => setPeriodMode('weekly')}
+            className={cn(
+              'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
+              periodMode === 'weekly' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900',
+            )}
+          >
+            Weekly
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode('monthly')}
+            className={cn(
+              'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
+              periodMode === 'monthly' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900',
+            )}
+          >
+            Monthly
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={selectNextWeek}
-          disabled={!canGoNext}
-          title={canGoNext ? 'Next week' : 'Current week'}
-          className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
-        >
-          <ChevronRight size={18} />
-        </button>
+        {periodMode === 'weekly' ? (
+          <>
+            <button
+              type="button"
+              onClick={selectPrevWeek}
+              title="Previous week"
+              className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
+            >
+              <ChevronLeft size={18} />
+            </button>
 
-        <span className="hidden whitespace-nowrap text-xs text-gray-500 sm:inline font-medium">
-          {selectedWeekMeta.weekKey} · {isCurrentWeek ? 'current' : 'completed'}
-        </span>
+            <select
+              value={selectedWeekMeta.weekStart}
+              onChange={e => onSelectWeekStart(e.target.value)}
+              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              aria-label="Select MIS week"
+            >
+              {weekOptions.map(w => (
+                <option key={w.weekKey} value={w.weekStart}>
+                  {formatWeekLabel(w.weekStart, w.weekEnd)} {w.weekKey === defaultWeek.weekKey ? '(Current)' : ''}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <Calendar size={16} className="shrink-0 text-gray-400" />
+              <input
+                type="date"
+                value={calendarDate}
+                max={defaultWeek.weekEnd}
+                onChange={e => onPickCalendarDate(e.target.value)}
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
+                aria-label="MIS week date"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={selectNextWeek}
+              disabled={!canGoNext}
+              title={canGoNext ? 'Next week' : 'Current week'}
+              className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+            >
+              <ChevronRight size={18} />
+            </button>
+
+            <span className="hidden whitespace-nowrap text-xs text-gray-500 sm:inline font-medium">
+              {selectedWeekMeta.weekKey} · {isCurrentWeek ? 'current' : 'completed'}
+            </span>
+          </>
+        ) : (
+          <>
+            <select
+              value={monthNum}
+              onChange={e => setMonthNum(Number(e.target.value))}
+              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              aria-label="Select MIS month"
+            >
+              {MONTHS.map((name, index) => (
+                <option key={name} value={index + 1}>{name}</option>
+              ))}
+            </select>
+
+            <select
+              value={monthYear}
+              onChange={e => setMonthYear(Number(e.target.value))}
+              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              aria-label="Select MIS year"
+            >
+              {Array.from({ length: currentYear - 2024 + 1 }, (_, index) => currentYear - index).map(value => (
+                <option key={value} value={value}>{value}</option>
+              ))}
+            </select>
+
+            <span className="hidden whitespace-nowrap text-xs text-gray-500 sm:inline font-medium">
+              {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
+            </span>
+          </>
+        )}
 
         {misLoading && (
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 animate-pulse">
             <Loader2 size={13} className="animate-spin text-brand-600" />
-            Loading week…
+            {periodMode === 'monthly' ? 'Loading month…' : 'Loading week…'}
           </span>
         )}
       </div>
@@ -978,7 +1083,7 @@ export default function ScoresClient({
                 (() => {
                   const rawScore = selectedBlock.scores.find(s => s.uid === selectedUser);
                   if (!rawScore) return null;
-                  const mis = getOrSynthesizeMis(pdfByKey, rawScore, selectedWeekMeta);
+                  const mis = getOrSynthesizeMis(pdfByKey, rawScore, activePeriod as any);
                   if (misLoading && !lookupMis(pdfByKey, rawScore.uid, rawScore.name)) {
                     return <MisReportMasterSkeleton />;
                   }
@@ -994,8 +1099,9 @@ export default function ScoresClient({
                       mis={mis}
                       weekLabel={pdfWeekLabel}
                       loading={misLoading}
+                      monthlyMeta={periodMode === 'monthly' ? selectedMonthMeta : null}
                       onDownload={() => {
-                        downloadMisPdf(mis, score.monthlyScore ?? 0);
+                        downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? selectedMonthMeta : null);
                       }}
                     />
                   );
@@ -1006,7 +1112,7 @@ export default function ScoresClient({
                 <div className="space-y-2">
                   {selectedBlock.scores
                     .map(score => {
-                      const pdf = getOrSynthesizeMis(pdfByKey, score, selectedWeekMeta);
+                      const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
                       return {
                         ...score,
                         pdfGapPercent: pdf.gapPercent,
@@ -1078,6 +1184,7 @@ function ScoreList({
   pdfWeekLabel,
   misLoading,
   isFetchingTasks,
+  monthlyMeta = null,
 }: {
   scores: any[];
   onSelectUser: (uid: string) => void;
@@ -1090,6 +1197,7 @@ function ScoreList({
   pdfWeekLabel?: string;
   misLoading?: boolean;
   isFetchingTasks?: boolean;
+  monthlyMeta?: { monthStart: string; monthEnd: string; monthName: string; year: number } | null;
 }) {
   if (scores.length === 0) {
     return <div className="card p-10 text-center text-gray-400">No scores yet</div>;
@@ -1154,8 +1262,9 @@ function ScoreList({
                   mis={mis ?? null}
                   weekLabel={pdfWeekLabel}
                   loading={misLoading}
+                  monthlyMeta={monthlyMeta}
                   onDownload={() => {
-                    if (mis) downloadMisPdf(mis, score.monthlyScore ?? 0);
+                    if (mis) downloadMisPdf(mis, score.monthlyScore ?? 0, monthlyMeta);
                   }}
                 />
 
@@ -1232,6 +1341,7 @@ interface MisDashboardProps {
   mis: MisPersonView | null;
   weekLabel?: string;
   loading?: boolean;
+  monthlyMeta?: { monthStart: string; monthEnd: string; monthName: string; year: number } | null;
   onDownload?: () => void;
 }
 
@@ -1240,6 +1350,7 @@ function MisDashboard({
   mis,
   weekLabel,
   loading = false,
+  monthlyMeta = null,
   onDownload,
 }: MisDashboardProps) {
   // Build Master layout from already-loaded week MIS (no second fetch → no size flash).
@@ -1300,11 +1411,11 @@ function MisDashboard({
     return {
       name: mis.name || score?.name || '',
       department: mis.department || score?.department || '',
-      weekStart: mis.weekStart || week.weekStart,
-      weekEnd: mis.weekEnd || week.weekEnd,
-      weekStartLabel: formatDmy(mis.weekStart || week.weekStart),
-      weekEndLabel: formatDmy(mis.weekEnd || week.weekEnd),
-      weekNumber: week.weekNumber,
+      weekStart: monthlyMeta?.monthStart || mis.weekStart || week.weekStart,
+      weekEnd: monthlyMeta?.monthEnd || mis.weekEnd || week.weekEnd,
+      weekStartLabel: formatDmy(monthlyMeta?.monthStart || mis.weekStart || week.weekStart),
+      weekEndLabel: formatDmy(monthlyMeta?.monthEnd || mis.weekEnd || week.weekEnd),
+      weekNumber: monthlyMeta ? monthlyMeta.monthName : week.weekNumber,
       weekLabel: weekLabel || formatWeekLabel(mis.weekStart || week.weekStart, mis.weekEnd || week.weekEnd),
       gapPercent,
       gapLabel: mis.gapLabel || '—',
@@ -1382,7 +1493,11 @@ function MisDashboard({
     if (!mis) return;
     try {
       // Individual and bulk downloads use the same loaded MIS data, never a lossy rollup conversion.
-      await downloadMisWeeklyPdf(mis);
+      if (monthlyMeta) {
+        await downloadMisMonthlyRangePdf(mis as any, monthlyMeta);
+      } else {
+        await downloadMisWeeklyPdf(mis);
+      }
     } catch (err) {
       console.error('Failed to generate master PDF:', err);
     }
@@ -1415,9 +1530,9 @@ function MisDashboard({
               <tbody>
                 <tr className="bg-gray-50 font-semibold text-gray-800">
                   <td className="border border-gray-200 px-3 py-3 text-base sm:text-lg" colSpan={3}>MIS Report</td>
-                  <td className="border border-gray-200 px-3 py-3">Week Start Date</td>
-                  <td className="border border-gray-200 px-3 py-3">Week End Date</td>
-                  <td className="border border-gray-200 px-3 py-3">Week No</td>
+                  <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month Start Date' : 'Week Start Date'}</td>
+                  <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month End Date' : 'Week End Date'}</td>
+                  <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month' : 'Week No'}</td>
                   <td className="border border-gray-200 px-3 py-3 text-center" colSpan={2}>MIS Score</td>
                 </tr>
                 <tr>

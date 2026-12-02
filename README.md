@@ -262,7 +262,7 @@ APIs: `GET /api/mis` (`live` | `master` | `weekly` | `monthly`), `POST /api/mis/
 
 Production crons (see `vercel.json`):
 - Wed 03:30 UTC (09:00 IST) — previous completed week's MIS snapshots and WhatsApp PDFs → `mis_weekly`
-- Daily 03:30 UTC — monthly MIS send (runs only on 30th / Feb 28 IST)
+- Daily 07:00 UTC — monthly MIS send (runs only on 30th / Feb 28 IST at 12:30 IST)
 - Daily 05:30 UTC — One Time due-today morning reminder & Pending Tasks PDF (~11:00 IST)
 - Daily 05:30, 07:30, 09:30, 11:30, 13:30 UTC — Red Ball 🔴 High-priority reminder every 2 hours (11:00–19:00 IST)
 - Daily 06:00 UTC — One Time overdue / due-soon (~11:30 IST)

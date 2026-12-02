@@ -598,7 +598,11 @@ export default function ChecklistClient({
     if (selectedRows.length === 0) return;
     const ids = selectedRows.map(r => r.id);
     const templateIds = Array.from(new Set(selectedRows.map(r => r.taskId)));
-    const deleteFrom = startDate || selectedRows.map(row => (row.dueDate || row.periodKey).slice(0, 10)).sort()[0];
+    const earliestSelectedDate = selectedRows
+      .map(row => (row.dueDate || row.periodKey).slice(0, 10))
+      .filter(Boolean)
+      .sort()[0];
+    const deleteFrom = [startDate, earliestSelectedDate].filter(Boolean).sort()[0];
 
     setIsDeleting(true);
     try {

@@ -289,7 +289,12 @@ export async function adminCreateTask(
   input: CreateTaskInput,
   creatorUid: string,
   creatorFallback?: { name: string; waNumber?: string; department?: string },
-  options?: { skipAcceptance?: boolean },
+  options?: {
+    skipAcceptance?: boolean;
+    incrementAssignedScore?: boolean;
+    assigneeFallback?: { uid: string; name: string; waNumber?: string; department?: string; isActive?: boolean };
+    handoffFallback?: { uid: string; name: string; waNumber?: string; department?: string; isActive?: boolean };
+  },
 ): Promise<Task> {
   if (hasCloudflareApi()) {
     try {
@@ -300,6 +305,9 @@ export async function adminCreateTask(
           creatorUid,
           creatorFallback,
           skipAcceptance: options?.skipAcceptance ?? false,
+          incrementAssignedScore: options?.incrementAssignedScore ?? false,
+          assigneeFallback: options?.assigneeFallback,
+          handoffFallback: options?.handoffFallback,
         }),
       }));
       if (created) {

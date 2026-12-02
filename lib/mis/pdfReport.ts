@@ -369,7 +369,7 @@ export async function buildWeeklyMisPdfAsync(
       gapPercent: number | null;
     }>;
   },
-  weekMeta: { weekKey: string; weekStart: string; weekEnd: string; weekNumber?: number },
+  weekMeta: { weekKey: string; weekStart: string; weekEnd: string; weekNumber?: number; isMonthly?: boolean; monthLabel?: string },
 ): Promise<Buffer> {
   const pdfDoc = await PDFDocument.create();
   // Landscape A4: 841.89 x 595.28
@@ -500,8 +500,10 @@ export async function buildWeeklyMisPdfAsync(
   const metaGridX = startX + misTitleWidth;
   const metaRowH = headerHeight / 2;
 
-  // Header row for Week Meta
-  const metaHeaders = ['Week Start Date', 'Week End Date', 'Week No'];
+  // Header row for Week / Month Meta
+  const metaHeaders = weekMeta.isMonthly
+    ? ['Month Start Date', 'Month End Date', 'Month']
+    : ['Week Start Date', 'Week End Date', 'Week No'];
   metaHeaders.forEach((mh, i) => {
     page.drawRectangle({
       x: metaGridX + i * metaColW,
@@ -522,8 +524,8 @@ export async function buildWeeklyMisPdfAsync(
     });
   });
 
-  // Value row for Week Meta
-  const metaValues = [startDateDmy, endDateDmy, weekNumStr];
+  // Value row for Week / Month Meta
+  const metaValues = [startDateDmy, endDateDmy, weekMeta.isMonthly ? (weekMeta.monthLabel || '') : weekNumStr];
   metaValues.forEach((mv, i) => {
     page.drawRectangle({
       x: metaGridX + i * metaColW,

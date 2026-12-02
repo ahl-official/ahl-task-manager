@@ -70,10 +70,12 @@ export async function GET(req: NextRequest) {
   const limitParam = requestedLimit === null || requestedLimit.trim() === '' ? NaN : Number(requestedLimit);
   const memberRecurringFilter = !isAdmin && !isLeader && searchParams.get('filter') === 'true' &&
     ['Daily', 'Weekly', 'Monthly'].includes(searchParams.get('category') || '');
-  // Search bar results have no 100 limit; standard lookups keep the 100 limit
+  const adminUserExport = isAdmin && searchParams.get('export') === 'true' &&
+    (Boolean(searchParams.get('assignedTo')) || scope === 'mine');
+  // Search bar results and explicit user exports allow up to 5000 rows; standard lookups keep the 100 limit
   const maxResults = isSearch
     ? (Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 5000) : 100)
-    : (Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), memberRecurringFilter ? 5000 : 100) : 100);
+    : (Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), (memberRecurringFilter || adminUserExport) ? 5000 : 100) : 100);
 
   if (isFresh) {
     clearFirestoreReadCache('tasks:');
@@ -193,10 +195,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const [creator, allUsers] = await Promise.all([
-      isAutomation ? Promise.resolve(null) : adminGetUserByUid(session.uid).catch(() => null),
-      adminGetAllUsers().catch(() => []),
-    ]);
+    const allUsers = await adminGetAllUsers().catch(() => []);
+    const creator = isAutomation
+      ? null
+      : (allUsers.find((u: AHLUser) => u.uid === session.uid)
+        ?? await adminGetUserByUid(session.uid).catch(() => null));
 
     // Names from automated callers must resolve to one active user. Never guess a UID.
     const resolveActiveName = (value: unknown, field: string) => {
@@ -332,28 +335,29 @@ export async function POST(req: NextRequest) {
       const effectiveTaskId = d1Template.id || taskId;
       const effectiveDescription = body.description;
 
-      await adminIncrementScore(assignee.uid, 'tasksAssigned').catch(() => {});
-      await adminLog('TASK_CREATED', `Recurring task created (${body.category}): ${effectiveDescription}`, {
-        taskId: effectiveTaskId,
-        uid: session.uid,
-      }).catch(() => {});
-
-      if (assignee.waNumber) {
-        await sendWhatsApp(
-          assignee.waNumber,
-          msgRecurringTaskAssigned({
-            taskId: effectiveTaskId,
-            category: body.category,
-            description: effectiveDescription,
-            assignedToName: assignee.name,
-            priority: body.priority || 'Medium',
-            createdByName: session.name,
-            startDate: calculatedStartDate,
-            endDate: calculatedEndDate,
-          }),
-          effectiveTaskId,
-        ).catch(err => console.error('[Tasks API] Recurring task WAHA notification failed', err));
-      }
+      await Promise.allSettled([
+        adminIncrementScore(assignee.uid, 'tasksAssigned'),
+        adminLog('TASK_CREATED', `Recurring task created (${body.category}): ${effectiveDescription}`, {
+          taskId: effectiveTaskId,
+          uid: session.uid,
+        }),
+        assignee.waNumber
+          ? sendWhatsApp(
+              assignee.waNumber,
+              msgRecurringTaskAssigned({
+                taskId: effectiveTaskId,
+                category: body.category,
+                description: effectiveDescription,
+                assignedToName: assignee.name,
+                priority: body.priority || 'Medium',
+                createdByName: session.name,
+                startDate: calculatedStartDate,
+                endDate: calculatedEndDate,
+              }),
+              effectiveTaskId,
+            ).catch(err => console.error('[Tasks API] Recurring task WAHA notification failed', err))
+          : Promise.resolve(),
+      ]);
 
       return NextResponse.json({
         success: true,
@@ -375,18 +379,36 @@ export async function POST(req: NextRequest) {
     }
 
     const skipAcceptance = true;
+    const useConsolidatedCfCreate = hasCloudflareApi();
     const task = await adminCreateTask(body, session.uid, {
       name: session.name,
       waNumber: session.waNumber,
       department: session.department,
     }, {
       skipAcceptance,
+      incrementAssignedScore: useConsolidatedCfCreate,
+      assigneeFallback: {
+        uid: assignee.uid,
+        name: assignee.name,
+        waNumber: assignee.waNumber,
+        department: assignee.department,
+        isActive: assignee.isActive,
+      },
+      handoffFallback: {
+        uid: checker.uid,
+        name: checker.name,
+        waNumber: checker.waNumber,
+        department: checker.department,
+        isActive: checker.isActive,
+      },
     });
 
-    // Score: tasks assigned
-    await adminIncrementScore(task.assignedTo, 'tasksAssigned').catch(err => {
-      console.error('[Tasks API] Task was created but score update failed', err);
-    });
+    // Score: tasks assigned (already batched in Worker POST /tasks when Cloudflare D1 is active)
+    if (!useConsolidatedCfCreate) {
+      await adminIncrementScore(task.assignedTo, 'tasksAssigned').catch(err => {
+        console.error('[Tasks API] Task was created but score update failed', err);
+      });
+    }
 
     // WA notifications safely handling string or Timestamp endDate
     const endDateIso = !task.endDate
@@ -401,21 +423,6 @@ export async function POST(req: NextRequest) {
         ? 'Set by assignee in portal'
         : 'Set by assignee on accept';
 
-    await sendWhatsApp(
-      task.assignedToWa,
-      msgTaskAssigned({
-        taskId:        task.taskId,
-        description:   task.description,
-        priority:      task.priority,
-        endDate:       endDateStr,
-        createdByName: task.createdByName,
-        acceptanceRequired: !skipAcceptance,
-        datesRequired: skipAcceptance && !task.endDate,
-      }),
-      task.taskId,
-    ).catch(err => console.error('[Tasks API] Assignee notification failed', err));
-
-    // Collect coordinator / admin numbers to notify (ensuring no duplicate sends to checker or assignee)
     const isExcludedPhone = (phone?: string | null) => {
       const digits = String(phone || '').replace(/\D/g, '');
       return !digits || digits.endsWith('9820188505') || digits.endsWith('9892012240');
@@ -449,24 +456,45 @@ export async function POST(req: NextRequest) {
       coordinatorNumbers.add(coordinatorWa);
     }
 
-    for (const wa of Array.from(coordinatorNumbers)) {
-      await sendWhatsApp(
-        wa,
-        msgCoordinatorNotification({
-          taskId:         task.taskId,
-          description:    task.description,
-          assignedToName: task.assignedToName,
-          priority:       task.priority,
+    const waPromises: Array<Promise<unknown>> = [
+      sendWhatsApp(
+        task.assignedToWa,
+        msgTaskAssigned({
+          taskId:        task.taskId,
+          description:   task.description,
+          priority:      task.priority,
+          endDate:       endDateStr,
+          createdByName: task.createdByName,
+          acceptanceRequired: !skipAcceptance,
+          datesRequired: skipAcceptance && !task.endDate,
         }),
         task.taskId,
-      ).catch(err => console.error('[Tasks API] Coordinator/Admin notification failed', err));
-    }
+      ).catch(err => console.error('[Tasks API] Assignee notification failed', err)),
+      ...Array.from(coordinatorNumbers).map(wa =>
+        sendWhatsApp(
+          wa,
+          msgCoordinatorNotification({
+            taskId:         task.taskId,
+            description:    task.description,
+            assignedToName: task.assignedToName,
+            priority:       task.priority,
+          }),
+          task.taskId,
+        ).catch(err => console.error('[Tasks API] Coordinator/Admin notification failed', err)),
+      ),
+    ];
 
     // The Cloudflare create route already records TASK_CREATED.
-    if (!hasCloudflareApi()) await adminLog('TASK_CREATED', `Task ${task.taskId} created`, {
-      taskId: task.taskId,
-      uid: session.uid,
-    }).catch(err => console.error('[Tasks API] Task was created but audit log failed', err));
+    if (!hasCloudflareApi()) {
+      waPromises.push(
+        adminLog('TASK_CREATED', `Task ${task.taskId} created`, {
+          taskId: task.taskId,
+          uid: session.uid,
+        }).catch(err => console.error('[Tasks API] Task was created but audit log failed', err)),
+      );
+    }
+
+    await Promise.allSettled(waPromises);
 
     return NextResponse.json({ success: true, data: serializeTask(task) }, { status: 201 });
   } catch (err: any) {

@@ -31,7 +31,11 @@ export class FirestoreQuotaExceededError extends Error {
 }
 
 export function handleFirestoreReadError(scope: string, error: unknown) {
-  recordQuotaHit(scope, error);
+  if (isFirestoreQuotaError(error)) {
+    recordQuotaHit(scope, error);
+  } else {
+    console.warn(`[Read failed] ${scope} returned fallback data:`, error);
+  }
   // Do NOT throw an unhandled exception that crashes the page and hides the navigation tabs.
   // Log the warning and allow the calling function to return fallback data ([] / empty counts).
 }

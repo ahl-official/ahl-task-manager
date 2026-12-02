@@ -2,6 +2,7 @@ import { averageWeekGaps, gapToDecimal } from '@/lib/mis/sheetFormula';
 import type { MisMonthlyPersonReport, MisPersonScore } from '@/lib/mis/types';
 import { getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
+import { saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
 import { buildMonthlyMisPdfBuffer } from '@/lib/mis/docTemplatePdf';
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { sendWhatsAppFile, automatedWhatsAppDisabled } from '@/lib/waha';
@@ -104,6 +105,14 @@ export async function generateAndSendMonthlyMisReports(input?: {
 
   const reports = await buildMonthlyMisReports(input);
   console.log(`[MIS monthly] built ${reports.length} report(s) from misWeekly/mis_weekly`);
+  {
+    const nowKey = indiaDateKey(new Date());
+    const snapYear = input?.year ?? Number(nowKey.slice(0, 4));
+    const snapMonthIndex0 = input?.monthIndex0 ?? Number(nowKey.slice(5, 7)) - 1;
+    await saveMisMonthlySnapshots({ year: snapYear, month: snapMonthIndex0 + 1 }).catch(err => {
+      console.error('[MIS monthly] failed to save mis_monthly snapshots:', err);
+    });
+  }
   if (reports.length === 0) {
     console.warn('[MIS monthly] no weekly rows for this month — weekly cron may have failed or store is empty');
   }

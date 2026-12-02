@@ -2,7 +2,6 @@ import { adminGetAllUsers } from '@/lib/firebase/users';
 import { getSession } from '@/lib/utils/auth';
 import CreateTaskForm from '@/components/shared/CreateTaskForm';
 import ServerLimitBanner from '@/components/shared/ServerLimitBanner';
-import { isReadLimitHit } from '@/lib/firebase/errors';
 
 function normalizeRole(role: string) {
   return role === 'user' ? 'member' : role;
@@ -27,7 +26,7 @@ export default async function CreateTaskPage() {
     role: normalizeRole(session?.role ?? 'admin'),
   };
 
-  const readLimitReached = isReadLimitHit() || (users.length === 0);
+  const readLimitReached = users.length === 0;
 
   return (
     <div className="p-6 max-w-2xl">

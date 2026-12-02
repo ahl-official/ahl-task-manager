@@ -36,8 +36,9 @@ const monthlyReports = createTabCache<MonthlyRow[]>(Infinity);
 export default function MonthlyScoresClient({ currentUid }: { currentUid: string }) {
   const today = indiaTodayKey();
   const currentYear = Number(today.slice(0, 4));
-  const [year, setYear] = useState(currentYear);
-  const [month, setMonth] = useState(Number(today.slice(5, 7)));
+  const currentMonth = Number(today.slice(5, 7));
+  const [year, setYear] = useState(currentMonth === 1 ? currentYear - 1 : currentYear);
+  const [month, setMonth] = useState(currentMonth === 1 ? 12 : currentMonth - 1);
   const [rows, setRows] = useState<MonthlyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -48,7 +49,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
 
   const monthName = MONTHS[month - 1] || 'Month';
 
-  // Score mutations update the server; only an explicit refresh replaces this browser's snapshot.
   useEffect(() => {
     const refresh = (event: Event) => {
       const scope = (event as CustomEvent).detail?.scope;
@@ -73,8 +73,7 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
     setError('');
     setLoading(true);
     setRows([]);
-    // Cache each month separately; cancel requests for filters no longer selected.
-    fetch(`/api/mis?mode=monthly&year=${year}&month=${month}${forceRefresh.current ? '&fresh=true' : ''}`, { cache: 'no-store', signal: controller.signal })
+    fetch(`/api/mis?mode=monthly-leaderboard&year=${year}&month=${month}${forceRefresh.current ? '&fresh=true' : ''}`, { cache: 'no-store', signal: controller.signal })
       .then(async response => {
         const payload = await response.json();
         if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not load monthly scores');
@@ -91,8 +90,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
     return () => controller.abort();
   }, [year, month, cacheKey, refreshVersion]);
 
-  // Filter: Only active users (handled by API) and strictly exclude Vinitt Sir
-  // Sort: Bad score to good score (ascending gap: -100% -> 0%)
   const ranked = useMemo(() => {
     return rows
       .filter(row => !isVinittUser({ uid: row.uid, name: row.name }))
@@ -104,7 +101,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
       });
   }, [rows]);
 
-  // One simple PDF download matching the exact on-screen table
   async function handleDownloadPdf() {
     if (isDownloading || ranked.length === 0) return;
     setIsDownloading(true);
@@ -126,7 +122,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
           <p className="mt-1 text-sm text-gray-500">Weekly scores and monthly average for {monthName} {year}, ranked from lowest to highest score.</p>
         </div>
 
-        {/* Single Clean Download PDF Button */}
         <div>
           <button
             type="button"
@@ -141,7 +136,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
         </div>
       </div>
 
-      {/* Filter Row */}
       <div className="flex flex-wrap items-center gap-4 bg-gray-50/50 p-3 rounded-lg border border-gray-200">
         <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
           Month:
@@ -172,7 +166,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
         </span>
       </div>
 
-      {/* Score Legend */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs bg-white p-3 rounded-xl border border-gray-300 shadow-2xs">
         <span className="font-bold text-gray-900">Score Rating:</span>
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-700 text-white font-bold shadow-2xs">
@@ -191,7 +184,6 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
 
       {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
 
-      {/* Main Table */}
       <div className="overflow-x-auto rounded-xl border border-gray-300 bg-white shadow-sm">
         <table className="min-w-full text-sm">
           <thead className="bg-gray-100 text-left text-gray-900 border-b-2 border-gray-300 font-bold text-xs uppercase tracking-wider">
@@ -207,17 +199,13 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
           </thead>
           <tbody className="divide-y divide-gray-200">
             {ranked.map((row, index) => {
-              // Highlight row based on final monthly score (ms)
               let rowClass = 'hover:bg-gray-100/80 border-l-4 border-l-transparent';
               if (row.ms !== null && row.ms !== undefined) {
                 if (row.ms >= -20) {
-                  // Good score -> Dark Green Indicator
                   rowClass = 'bg-emerald-50/50 hover:bg-emerald-100/70 border-l-4 border-l-emerald-600 border-b border-gray-200 text-gray-950';
                 } else if (row.ms >= -50) {
-                  // Mid score -> Dark Amber/Orange Indicator
                   rowClass = 'bg-amber-50/50 hover:bg-amber-100/70 border-l-4 border-l-amber-500 border-b border-gray-200 text-gray-950';
                 } else {
-                  // Bad score -> Dark Red Indicator
                   rowClass = 'bg-rose-50/50 hover:bg-rose-100/70 border-l-4 border-l-rose-600 border-b border-gray-200 text-gray-950';
                 }
               }

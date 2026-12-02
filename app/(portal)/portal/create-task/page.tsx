@@ -3,7 +3,6 @@ import { getSession } from '@/lib/utils/auth';
 import CreateTaskForm from '@/components/shared/CreateTaskForm';
 import ServerLimitBanner from '@/components/shared/ServerLimitBanner';
 import { redirect } from 'next/navigation';
-import { isReadLimitHit } from '@/lib/firebase/errors';
 
 function normalizeRole(role: string) {
   return role === 'user' ? 'member' : role;
@@ -30,7 +29,7 @@ export default async function PortalCreateTaskPage() {
       isActive:   u.isActive,
     }));
 
-  const readLimitReached = isReadLimitHit() || (rawUsers.length === 0);
+  const readLimitReached = rawUsers.length === 0;
 
   return (
     <div className="p-6 max-w-2xl">

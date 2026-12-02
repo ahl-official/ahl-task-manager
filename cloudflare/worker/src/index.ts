@@ -1273,6 +1273,7 @@ async function routeRecurring(req: Request, env: Env, url: URL) {
   // 1. GET /recurring/templates
   if (path === '/recurring/templates' && req.method === 'GET') {
     const category = url.searchParams.get('category');
+    const assignedTo = url.searchParams.get('assignedTo');
     const assignedToName = url.searchParams.get('assignedToName');
     const isActive = url.searchParams.get('isActive');
 
@@ -1283,7 +1284,13 @@ async function routeRecurring(req: Request, env: Env, url: URL) {
       clauses.push('LOWER(category) = LOWER(?)');
       binds.push(category);
     }
-    if (assignedToName) {
+    if (assignedTo && assignedToName) {
+      clauses.push('(assigned_to = ? OR LOWER(assigned_to_name) = LOWER(?))');
+      binds.push(assignedTo, assignedToName);
+    } else if (assignedTo) {
+      clauses.push('assigned_to = ?');
+      binds.push(assignedTo);
+    } else if (assignedToName) {
       clauses.push('LOWER(assigned_to_name) = LOWER(?)');
       binds.push(assignedToName);
     }

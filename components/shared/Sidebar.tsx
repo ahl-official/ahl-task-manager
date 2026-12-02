@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard, CheckSquare, Users, Calendar,
   BarChart2, RefreshCw, PlusCircle, LogOut, Menu, X,
-  Building2, ListChecks, HelpCircle, Layers, Trash2,
+  Building2, ListChecks, HelpCircle, Layers, Trash2, ClipboardList,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
@@ -18,6 +18,7 @@ import type { SessionUser } from '@/types';
 const ADMIN_NAV = [
   { href: '/admin',             icon: LayoutDashboard, label: 'Dashboard' },
   { href: '/admin/checklist',   icon: ListChecks,      label: 'Checklist'  },
+  { href: '/admin/checklist-tasklist', icon: ClipboardList, label: 'Task List' },
   { href: '/admin/fms',         icon: Layers,          label: 'FMS'        },
   { href: '/admin/tasks',       icon: CheckSquare,     label: 'All Tasks'  },
   { href: '/admin/deleted',     icon: Trash2,          label: 'Deleted'    },
@@ -91,7 +92,7 @@ export default function Sidebar({
         {nav.map(({ href, icon: Icon, label }) => {
           const active =
             currentPath === href ||
-            (href !== '/admin' && href !== '/portal' && currentPath.startsWith(href));
+            (href !== '/admin' && href !== '/portal' && currentPath.startsWith(`${href}/`));
           return (
             <Link
               key={href}

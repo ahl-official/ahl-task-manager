@@ -558,8 +558,7 @@ async function routeDepartments(req, env, url) {
 __name(routeDepartments, "routeDepartments");
 async function nextTaskId(env) {
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO task_counters (id, current_value) VALUES ('tasks', 0)").run();
-    // Fast path: if task_counters has an established sequence (> 0), atomically increment by 1 (1 row read, 1 row written, 0 table scans)
+    // Fast path: atomically increment established sequence in 1 query (1 row read, 1 row written)
     const row2 = await env.DB.prepare(
       `UPDATE task_counters
        SET current_value = current_value + 1
@@ -569,7 +568,8 @@ async function nextTaskId(env) {
     if (row2?.current_value) {
       return `T-${String(row2.current_value).padStart(4, "0")}`;
     }
-    // Cold start initialization: only runs if counter is 0. Inspect latest task using index (LIMIT 1)
+    // Cold start initialization: only runs if counter row doesn't exist or is 0
+    await env.DB.prepare("INSERT OR IGNORE INTO task_counters (id, current_value) VALUES ('tasks', 0)").run();
     const row = await env.DB.prepare(
       "SELECT task_id FROM tasks_current WHERE task_id LIKE 'T-%' ORDER BY created_at DESC LIMIT 1"
     ).first();
@@ -866,13 +866,24 @@ async function routeTasks(req, env, url) {
     try {
       const data = await body(req);
       let creator = data.creatorFallback || null;
-      let assignee = null;
-      let handoff = null;
-      try {
-        if (!creator && data.creatorUid) creator = userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(data.creatorUid).first());
-      } catch {}
-      if (data.assignedTo) assignee = userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(data.assignedTo).first());
-      if (data.handoffUid) handoff = userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(data.handoffUid).first());
+      let assignee = data.assigneeFallback || null;
+      let handoff = data.handoffFallback || null;
+
+      // Only query users table for any participant not already resolved & verified by the caller
+      const missingUids = [];
+      if (!creator && data.creatorUid) missingUids.push(data.creatorUid);
+      if (!assignee && data.assignedTo) missingUids.push(data.assignedTo);
+      if (!handoff && data.handoffUid) missingUids.push(data.handoffUid);
+      const uniqueMissing = [...new Set(missingUids)];
+      if (uniqueMissing.length > 0) {
+        const placeholders = uniqueMissing.map(() => "?").join(",");
+        const userRows = await env.DB.prepare(`SELECT * FROM users WHERE uid IN (${placeholders})`).bind(...uniqueMissing).all();
+        const byUid = new Map((userRows.results || []).map(r => [r.uid, userFromRow(r)]));
+        if (!creator && data.creatorUid) creator = byUid.get(data.creatorUid) || null;
+        if (!assignee && data.assignedTo) assignee = byUid.get(data.assignedTo) || null;
+        if (!handoff && data.handoffUid) handoff = byUid.get(data.handoffUid) || null;
+      }
+
       if (!assignee || assignee.isActive === false) return json({ success: false, error: "Selected assignee was not found among active users" }, { status: 400 });
       if (!handoff || handoff.isActive === false) return json({ success: false, error: "Selected checker was not found among active users" }, { status: 400 });
       const assigneeUid = assignee.uid;
@@ -895,13 +906,44 @@ async function routeTasks(req, env, url) {
       const pf = periodFields(endDateVal || startDateVal || now);
       const status = data.skipAcceptance ? "In Progress" : data.status || "Pending Accept";
 
-      await env.DB.prepare(
-        `INSERT INTO tasks_current (task_id, description, assigned_to, assigned_to_name, assigned_to_wa, created_by, created_by_name, handoff_uid, handoff_name, handoff_wa, category, priority, status, department, start_date, end_date, delayed_date, delay_reason, revision_status, notes, accepted_at, completed_at, verified_at, created_at, updated_at, day_key, month_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'none', ?, ?, NULL, NULL, ?, ?, ?, ?)`
-      ).bind(taskId, data.description || "", assigneeUid, assigneeName, assigneeWa, creatorUid, creatorName, handoffUid, handoffName, handoffWa, data.category || "One Time", data.priority || "Medium", status, assigneeDept, startDateVal, endDateVal, data.notes || null, data.skipAcceptance ? now : null, createdAt, now, pf.dayKey, pf.monthKey).run();
+      await ensureTaskCountsTable(env).catch(() => {});
 
-      await log(env, "TASK_CREATED", `Task ${taskId} created`, { taskId, uid: creatorUid }).catch(() => {});
-      await adjustTaskCount(env, null, { assigned_to: assigneeUid, department: assigneeDept, status }).catch(() => {});
+      const batchStmts = [
+        env.DB.prepare(
+          `INSERT INTO tasks_current (task_id, description, assigned_to, assigned_to_name, assigned_to_wa, created_by, created_by_name, handoff_uid, handoff_name, handoff_wa, category, priority, status, department, start_date, end_date, delayed_date, delay_reason, revision_status, notes, accepted_at, completed_at, verified_at, created_at, updated_at, day_key, month_key)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'none', ?, ?, NULL, NULL, ?, ?, ?, ?)`
+        ).bind(taskId, data.description || "", assigneeUid, assigneeName, assigneeWa, creatorUid, creatorName, handoffUid, handoffName, handoffWa, data.category || "One Time", data.priority || "Medium", status, assigneeDept, startDateVal, endDateVal, data.notes || null, data.skipAcceptance ? now : null, createdAt, now, pf.dayKey, pf.monthKey),
+        env.DB.prepare(
+          "INSERT INTO logs (id, type, task_id, uid, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).bind(randomId("log_"), "TASK_CREATED", taskId, creatorUid, `Task ${taskId} created`, "{}", now),
+        env.DB.prepare(
+          `INSERT INTO task_counts_summary (assigned_to, department, status, count)
+           VALUES (?, ?, ?, 1)
+           ON CONFLICT(assigned_to, department, status) DO UPDATE SET count = count + 1`
+        ).bind(assigneeUid, assigneeDept, status),
+      ];
+
+      if (data.incrementAssignedScore) {
+        batchStmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO scores (uid, name, department, wa_number, tasks_assigned, tasks_completed, on_time_count, late_count, monthly_score, last_updated)
+             VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, ?)`
+          ).bind(assigneeUid, assigneeName, assigneeDept, assigneeWa, now),
+          env.DB.prepare(
+            `UPDATE scores
+             SET tasks_assigned = tasks_assigned + 1,
+                 monthly_score = CASE
+                   WHEN tasks_assigned + 1 > 0 THEN ROUND((on_time_count * 100.0) / (tasks_assigned + 1))
+                   ELSE 0
+                 END,
+                 last_updated = ?
+             WHERE uid = ?`
+          ).bind(now, assigneeUid),
+        );
+      }
+
+      await env.DB.batch(batchStmts);
+
       if (!["daily", "weekly", "monthly"].includes(String(data.category || "One Time").toLowerCase())) {
         await refreshDelegationForTaskChange(env, null, {
           assigned_to: assigneeUid, category: data.category || "One Time",
@@ -1535,6 +1577,69 @@ function misWeeklyFromRow(row) {
   };
 }
 __name(misWeeklyFromRow, "misWeeklyFromRow");
+let _misMonthlyTableReady = false;
+async function ensureMisMonthlyTable(env) {
+  if (_misMonthlyTableReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS mis_monthly (
+      id TEXT PRIMARY KEY,
+      uid TEXT,
+      name TEXT NOT NULL,
+      department TEXT,
+      wa_number TEXT,
+      checklist_json TEXT,
+      delegation_json TEXT,
+      fms_json TEXT,
+      planned INTEGER DEFAULT 0,
+      done INTEGER DEFAULT 0,
+      on_time INTEGER DEFAULT 0,
+      gap_percent REAL,
+      gap_decimal REAL,
+      on_time_gap_percent REAL,
+      month_key TEXT NOT NULL,
+      month_start TEXT NOT NULL,
+      month_end TEXT NOT NULL,
+      month_name TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      created_at TEXT,
+      updated_at TEXT
+    )`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_mis_monthly_month ON mis_monthly(year, month_key)`),
+  ]);
+  _misMonthlyTableReady = true;
+}
+function misMonthlyFromRow(row) {
+  if (!row) return null;
+  let parameters = [];
+  try {
+    const stored = JSON.parse(row.checklist_json || '{}');
+    if (Array.isArray(stored.parameters)) parameters = stored.parameters;
+  } catch {}
+  return {
+    id: row.id,
+    uid: row.uid || null,
+    name: row.name,
+    department: row.department || "",
+    waNumber: row.wa_number || "",
+    checklist: parseBucketJson(row.checklist_json),
+    parameters,
+    delegation: parseBucketJson(row.delegation_json),
+    fms: parseBucketJson(row.fms_json),
+    planned: Number(row.planned ?? 0),
+    done: Number(row.done ?? 0),
+    onTime: Number(row.on_time ?? 0),
+    gapPercent: row.gap_percent == null ? null : Number(row.gap_percent),
+    gapDecimal: row.gap_decimal == null ? null : Number(row.gap_decimal),
+    onTimeGapPercent: row.on_time_gap_percent == null ? null : Number(row.on_time_gap_percent),
+    monthKey: row.month_key,
+    monthStart: row.month_start,
+    monthEnd: row.month_end,
+    monthName: row.month_name,
+    year: Number(row.year ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
 function misArchiveFromRow(row) {
   if (!row) return null;
   return {
@@ -1701,6 +1806,105 @@ async function routeMis(req, env, url) {
           row.monthName || "",
           Number(row.year ?? 0),
           row.combinedWeek || "",
+          row.createdAt || now,
+          row.updatedAt || now
+        )
+      );
+    }
+    for (let i = 0; i < statements.length; i += 50) {
+      await env.DB.batch(statements.slice(i, i + 50));
+    }
+    return json({ success: true, data: { written: statements.length } });
+  }
+  if (url.pathname === "/mis/monthly" && req.method === "GET") {
+    await ensureMisMonthlyTable(env);
+    const monthKey = url.searchParams.get("monthKey");
+    const year = url.searchParams.get("year");
+    const monthName = url.searchParams.get("monthName");
+    const name = url.searchParams.get("name");
+    const clauses = [];
+    const binds = [];
+    if (monthKey) {
+      clauses.push("month_key = ?");
+      binds.push(monthKey);
+    }
+    if (year) {
+      clauses.push("year = ?");
+      binds.push(Number(year));
+    }
+    if (monthName) {
+      clauses.push("month_name = ?");
+      binds.push(monthName);
+    }
+    if (name) {
+      clauses.push("LOWER(name) = ?");
+      binds.push(String(name).trim().toLowerCase());
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = await env.DB.prepare(
+      `SELECT * FROM mis_monthly ${where} ORDER BY month_key ASC, name ASC`
+    ).bind(...binds).all();
+    return json({ success: true, data: rows.results.map(misMonthlyFromRow) });
+  }
+  if (url.pathname === "/mis/monthly/batch" && req.method === "POST") {
+    await ensureMisMonthlyTable(env);
+    const data = await body(req);
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    if (rows.length === 0) return json({ success: true, data: { written: 0 } });
+    const now = nowIso();
+    const statements = [];
+    for (const row of rows) {
+      const id = String(row.id || "");
+      if (!id || !row.name || !row.monthKey) continue;
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO mis_monthly (
+            id, uid, name, department, wa_number,
+            checklist_json, delegation_json, fms_json,
+            planned, done, on_time, gap_percent, gap_decimal, on_time_gap_percent,
+            month_key, month_start, month_end, month_name, year,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            uid = excluded.uid,
+            name = excluded.name,
+            department = excluded.department,
+            wa_number = excluded.wa_number,
+            checklist_json = excluded.checklist_json,
+            delegation_json = excluded.delegation_json,
+            fms_json = excluded.fms_json,
+            planned = excluded.planned,
+            done = excluded.done,
+            on_time = excluded.on_time,
+            gap_percent = excluded.gap_percent,
+            gap_decimal = excluded.gap_decimal,
+            on_time_gap_percent = excluded.on_time_gap_percent,
+            month_key = excluded.month_key,
+            month_start = excluded.month_start,
+            month_end = excluded.month_end,
+            month_name = excluded.month_name,
+            year = excluded.year,
+            updated_at = excluded.updated_at`
+        ).bind(
+          id,
+          row.uid || null,
+          row.name,
+          row.department || "",
+          row.waNumber || "",
+          JSON.stringify({ ...(row.checklist || { planned: 0, done: 0, onTime: 0 }), parameters: Array.isArray(row.parameters) ? row.parameters : [] }),
+          JSON.stringify(row.delegation || { planned: 0, done: 0, onTime: 0 }),
+          JSON.stringify(row.fms || { planned: 0, done: 0, onTime: 0 }),
+          Number(row.planned ?? 0),
+          Number(row.done ?? 0),
+          Number(row.onTime ?? 0),
+          row.gapPercent == null ? null : Number(row.gapPercent),
+          row.gapDecimal == null ? null : Number(row.gapDecimal),
+          row.onTimeGapPercent == null ? null : Number(row.onTimeGapPercent),
+          row.monthKey,
+          row.monthStart || "",
+          row.monthEnd || "",
+          row.monthName || "",
+          Number(row.year ?? 0),
           row.createdAt || now,
           row.updatedAt || now
         )
@@ -2336,6 +2540,7 @@ async function routeRecurring(req, env, url) {
   const path = url.pathname;
   if (path === "/recurring/templates" && req.method === "GET") {
     const category = url.searchParams.get("category");
+    const assignedTo = url.searchParams.get("assignedTo");
     const assignedToName = url.searchParams.get("assignedToName");
     const isActive = url.searchParams.get("isActive");
     const clauses = [];
@@ -2344,7 +2549,13 @@ async function routeRecurring(req, env, url) {
       clauses.push("LOWER(category) = LOWER(?)");
       binds.push(category);
     }
-    if (assignedToName) {
+    if (assignedTo && assignedToName) {
+      clauses.push("(assigned_to = ? OR LOWER(assigned_to_name) = LOWER(?))");
+      binds.push(assignedTo, assignedToName);
+    } else if (assignedTo) {
+      clauses.push("assigned_to = ?");
+      binds.push(assignedTo);
+    } else if (assignedToName) {
       clauses.push("LOWER(assigned_to_name) = LOWER(?)");
       binds.push(assignedToName);
     }

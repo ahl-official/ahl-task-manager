@@ -108,6 +108,7 @@ const localCompletions = new Map<string, LocalCompletionRecord>();
 
 export async function getRecurringTemplates(params?: {
   category?: string;
+  assignedTo?: string;
   assignedToName?: string;
   isActive?: boolean | string;
 }): Promise<RecurringTemplate[]> {
@@ -115,6 +116,7 @@ export async function getRecurringTemplates(params?: {
     try {
       const search = new URLSearchParams();
       if (params?.category) search.set('category', params.category);
+      if (params?.assignedTo) search.set('assignedTo', params.assignedTo);
       if (params?.assignedToName) search.set('assignedToName', params.assignedToName);
       if (params?.isActive !== undefined) search.set('isActive', String(params.isActive));
       const qs = search.toString();
@@ -128,6 +130,7 @@ export async function getRecurringTemplates(params?: {
 
   let list = [...localTemplates];
   if (params?.category) list = list.filter(t => t.category.toLowerCase() === params.category!.toLowerCase());
+  if (params?.assignedTo) list = list.filter(t => t.assignedTo === params.assignedTo);
   if (params?.assignedToName) list = list.filter(t => t.assignedToName.toLowerCase() === params.assignedToName!.toLowerCase());
   if (params?.isActive !== undefined) list = list.filter(t => String(t.isActive) === String(params.isActive));
   return list;

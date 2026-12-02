@@ -162,6 +162,49 @@ export async function downloadMisMasterPdf(report: MisMasterPersonReportPdf) {
   triggerBrowserDownload(pdfBuffer, filename);
 }
 
+/**
+ * Generates and downloads the executive-grade Monthly MIS Report PDF in the exact same
+ * format as Weekly MIS Report, using the full month date range (1st to 28/29/30/31).
+ */
+export async function downloadMisMonthlyRangePdf(
+  report: MisPersonViewPdf,
+  meta: { monthStart: string; monthEnd: string; monthName: string; year: number },
+) {
+  const { buildWeeklyMisPdfAsync } = await import('@/lib/mis/pdfReport');
+  const monthLabel = meta.monthName;
+  const pdfBuffer = await buildWeeklyMisPdfAsync(
+    {
+      name: report.name || 'Staff Member',
+      department: report.department,
+      planned: Number(report.planned ?? 0),
+      done: Number(report.done ?? 0),
+      onTime: Number(report.onTime ?? 0),
+      gapPercent: report.gapPercent ?? null,
+      onTimeGapPercent: report.onTimeGapPercent ?? null,
+      checklist: report.checklist
+        ? { planned: Number(report.checklist.planned ?? 0), done: Number(report.checklist.done ?? 0), onTime: Number(report.checklist.onTime ?? 0) }
+        : undefined,
+      delegation: report.delegation
+        ? { planned: Number(report.delegation.planned ?? 0), done: Number(report.delegation.done ?? 0), onTime: Number(report.delegation.onTime ?? 0) }
+        : undefined,
+      fms: report.fms
+        ? { planned: Number(report.fms.planned ?? 0), done: Number(report.fms.done ?? 0), onTime: Number(report.fms.onTime ?? 0) }
+        : undefined,
+      parameters: report.parameters as any,
+    },
+    {
+      weekKey: `${meta.year}-${meta.monthName}`,
+      weekStart: meta.monthStart,
+      weekEnd: meta.monthEnd,
+      isMonthly: true,
+      monthLabel,
+    },
+  );
+
+  const filename = `${sanitizeFileName(report.name || 'Staff')}_${sanitizeFileName(meta.monthName)}_${meta.year}_MIS_Report.pdf`;
+  triggerBrowserDownload(pdfBuffer, filename);
+}
+
 export interface MisMonthlyPersonReportPdf {
   name?: string;
   department?: string;

@@ -39,7 +39,7 @@
     },
     {
       "path": "/api/mis/cron?action=runMonthlyReports",
-      "schedule": "30 3 * * *"
+      "schedule": "0 7 * * *"
     },
     {
       "path": "/api/cron/recurring-materialize",

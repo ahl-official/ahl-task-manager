@@ -48,7 +48,7 @@ function isDoneStatus(status: string, step: FmsStepDef) {
   if (step.doneStatuses?.length) {
     return step.doneStatuses.some(value => value.toLowerCase() === s);
   }
-  return s === 'done' || (step.sheet.includes('O2D') && s === 'completed');
+  return s === 'done' || s === 'approved' || (step.sheet.includes('O2D') && s === 'completed');
 }
 
 function isOnTimeStatus(onTimeFlag: string) {

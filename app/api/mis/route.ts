@@ -5,6 +5,7 @@ import { buildMisMasterReport } from '@/lib/mis/masterReport';
 import { formatGapPercent } from '@/lib/mis/sheetFormula';
 import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetLatestMisByPerson, adminGetMisWeeklySnapshots, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
+import { adminGetMisMonthlySnapshots, getMonthDateRange, saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
 import { buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
 import type { MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
 import { misCacheKey, misCacheSet } from '@/lib/mis/cache';
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    if (mode === 'monthly') {
+    if (mode === 'monthly-leaderboard') {
       const year = Number(searchParams.get('year') || week.year);
       const month = Number(searchParams.get('month') || week.weekEnd.slice(5, 7));
       if (!Number.isInteger(year) || year < 2020 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
@@ -106,7 +107,6 @@ export async function GET(req: NextRequest) {
         ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
         : [];
       const scores: MisPersonScore[] = [];
-      // Fetch the month's snapshots once and cap concurrent weekly source reads.
       for (let index = 0; index < slots.length; index += 2) {
         const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
           snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
@@ -140,6 +140,88 @@ export async function GET(req: NextRequest) {
           msLabel: formatGapPercent(row.ms),
         })),
         meta: { year, month, elevated: canViewAll(session) },
+      }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+
+    if (mode === 'monthly') {
+      const year = Number(searchParams.get('year') || week.year);
+      const month = Number(searchParams.get('month') || week.weekEnd.slice(5, 7));
+      if (!Number.isInteger(year) || year < 2020 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+        return NextResponse.json({ success: false, error: 'Invalid month or year' }, { status: 400 });
+      }
+      const current = getMisWeekPeriod();
+      const monthMeta = getMonthDateRange(year, month);
+      const currentMonthKey = current.weekEnd.slice(0, 7);
+      const isPastMonth = monthMeta.monthKey < currentMonthKey;
+      const forceLive = searchParams.get('source') === 'live';
+
+      let rows: MisPersonScore[] = [];
+      let monthlySource: 'snapshot' | 'live' = 'live';
+
+      if (isPastMonth && !fresh && !forceLive) {
+        const stored = await adminGetMisMonthlySnapshots({ year, monthKey: monthMeta.monthKey });
+        if (stored.length > 0) {
+          rows = stored;
+          monthlySource = 'snapshot';
+        }
+      }
+
+      if (rows.length === 0) {
+        rows = await computeMisScoresForWeek(monthMeta.monthStart, monthMeta.monthEnd, { strict: fresh });
+        if (canViewAll(session) && rows.length > 0) {
+          saveMisMonthlySnapshots({ year, month, rows }).catch(err => {
+            console.error('[MIS monthly] Background snapshot save failed:', err);
+          });
+        }
+      }
+
+      const users = await adminGetAllUsers();
+      const byUid = new Map(users.map(user => [user.uid, user]));
+      const byName = new Map(users.map(user => [normalizePersonName(user.name), user]));
+      rows = rows.filter(row => {
+        const user = (row.uid ? byUid.get(row.uid) : undefined) ?? byName.get(normalizePersonName(row.name));
+        if (isVinittUser(user) || isVinittUser({ uid: row.uid, name: row.name })) return false;
+        return user?.isActive === true;
+      });
+      if (!canViewAll(session)) {
+        rows = rows.filter(row =>
+          row.uid === session.uid || normalizePersonName(row.name) === normalizePersonName(session.name),
+        );
+      }
+      let taskCounts = await cfApi<Array<{ uid: string; name: string; department: string; planned: number; active: number; pending: number; completed: number; overdue: number }>>(
+        '/mis/delegation-counts?' + new URLSearchParams({ weekStart: monthMeta.monthStart, weekEnd: monthMeta.monthEnd, ...(fresh ? { fresh: 'true' } : {}) }),
+      );
+      if (!canViewAll(session)) taskCounts = taskCounts.filter(row => row.uid === session.uid);
+      else if (session.role === 'leader') taskCounts = taskCounts.filter(row =>
+        normalizePersonName(row.department) === normalizePersonName(session.department));
+      return NextResponse.json({
+        success: true,
+        data: rows.map(row => ({
+          ...row,
+          gapLabel: formatGapPercent(row.gapPercent),
+          weekKey: monthMeta.monthKey,
+          weekStart: monthMeta.monthStart,
+          weekEnd: monthMeta.monthEnd,
+          monthKey: monthMeta.monthKey,
+          monthStart: monthMeta.monthStart,
+          monthEnd: monthMeta.monthEnd,
+          monthName: monthMeta.monthName,
+          year: monthMeta.year,
+        })),
+        meta: {
+          taskCounts,
+          year,
+          month,
+          weekKey: monthMeta.monthKey,
+          weekStart: monthMeta.monthStart,
+          weekEnd: monthMeta.monthEnd,
+          monthKey: monthMeta.monthKey,
+          monthStart: monthMeta.monthStart,
+          monthEnd: monthMeta.monthEnd,
+          monthName: monthMeta.monthName,
+          source: monthlySource,
+          elevated: canViewAll(session),
+        },
       }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
 

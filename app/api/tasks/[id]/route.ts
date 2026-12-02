@@ -55,13 +55,28 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       const result = cfTask(await cfApi('/tasks/' + encodeURIComponent(params.id) + '/lifecycle', {
         method: 'POST', body: JSON.stringify({ action, actorUid: session.uid, actorRole: session.role })
       }))!;
-      if (action === 'complete' && !['Completed', 'Verified'].includes(task.status) && !isAdmin && task.handoffWa && task.handoffWa !== task.assignedToWa) {
-        const checkerUser = await adminGetUserByUid(task.handoffUid).catch(() => null);
-        if (!checkerUser || checkerUser.isActive !== false) {
-          await sendWhatsApp(task.handoffWa, msgTaskCompleted({ taskId: task.taskId, description: task.description, assignedToName: task.assignedToName }), task.taskId).catch(() => { });
-        }
-      }
-      await adminLog('TASK_UPDATED', params.id + ' ' + action + ' by ' + session.name, { taskId: params.id, uid: session.uid }).catch(() => { });
+      const shouldNotifyWa =
+        action === 'complete' &&
+        !['Completed', 'Verified'].includes(task.status) &&
+        !isAdmin &&
+        Boolean(task.handoffWa) &&
+        task.handoffWa !== task.assignedToWa;
+
+      await Promise.allSettled([
+        shouldNotifyWa
+          ? (async () => {
+              const checkerUser = await adminGetUserByUid(task.handoffUid).catch(() => null);
+              if (!checkerUser || checkerUser.isActive !== false) {
+                await sendWhatsApp(
+                  task.handoffWa,
+                  msgTaskCompleted({ taskId: task.taskId, description: task.description, assignedToName: task.assignedToName }),
+                  task.taskId,
+                );
+              }
+            })()
+          : Promise.resolve(),
+        adminLog('TASK_UPDATED', params.id + ' ' + action + ' by ' + session.name, { taskId: params.id, uid: session.uid }),
+      ]);
       updateTaskInReadCache(params.id, result);
       return NextResponse.json({ success: true, data: serializeTask(result) });
     }
