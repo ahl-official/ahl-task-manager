@@ -177,7 +177,7 @@ function escapeHtml(value: string) {
 
 type WeeklyTaskCount = { uid: string; name: string; department: string; planned: number; active: number; pending: number; completed: number; overdue: number };
 // Keep viewed weeks until explicit refresh or a full browser reload.
-const weeklyReports = createTabCache<{ map: Record<string, MisPersonView>; weekLabel: string; counts: WeeklyTaskCount[] }>(Infinity);
+const weeklyReports = createTabCache<{ map: Record<string, MisPersonView>; weekLabel: string; counts: WeeklyTaskCount[] }>(60_000);
 
 export default function ScoresClient({
   scores,
@@ -786,7 +786,11 @@ export default function ScoresClient({
           </button>
           <button
             type="button"
-            onClick={() => setPeriodMode('monthly')}
+            onClick={() => {
+              weeklyReports.clear();
+              setPeriodMode('monthly');
+              setMisRefreshVersion(version => version + 1);
+            }}
             className={cn(
               'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
               periodMode === 'monthly' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900',

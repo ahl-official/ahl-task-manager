@@ -94,7 +94,7 @@ export default function PortalError({
               <p className="mt-2 text-sm leading-6 text-gray-600">
                 {quotaError
                   ? 'Database reads are temporarily paused by quota limits. You can still create and delegate tasks — task creation writes directly to the database without reading.'
-                  : 'The data request failed before the page could render. You can still navigate between tabs or create a new task.'}
+                  : (error?.message?.trim() || 'The data request failed before the page could render. You can still navigate between tabs or create a new task.')}
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">

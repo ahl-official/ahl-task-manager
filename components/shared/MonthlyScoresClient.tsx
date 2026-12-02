@@ -31,7 +31,7 @@ type MonthlyRow = {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-const monthlyReports = createTabCache<MonthlyRow[]>(Infinity);
+const monthlyReports = createTabCache<MonthlyRow[]>(60_000);
 
 export default function MonthlyScoresClient({ currentUid }: { currentUid: string }) {
   const today = indiaTodayKey();
