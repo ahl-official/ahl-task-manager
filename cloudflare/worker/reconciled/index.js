@@ -738,8 +738,8 @@ async function refreshChecklistMisSnapshot(env, periodRow) {
     SUM(CASE WHEN status IN ('Completed','Verified') THEN 1 ELSE 0 END) AS done,
     SUM(CASE WHEN status IN ('Completed','Verified') AND COALESCE(is_on_time,1)=1 THEN 1 ELSE 0 END) AS onTime
     FROM recurring_period_rows WHERE id IN (
-      SELECT id FROM recurring_period_rows WHERE is_deleted=0 AND status!='Deleted' AND due_date>=? AND due_date<=? AND assigned_to=? AND ?!=''
-      UNION SELECT id FROM recurring_period_rows WHERE is_deleted=0 AND status!='Deleted' AND due_date>=? AND due_date<=? AND TRIM(LOWER(assigned_to_name))=LOWER(?) AND ?!=''
+      SELECT id FROM recurring_period_rows WHERE is_deleted=0 AND status NOT IN ('Deleted','Dead') AND due_date>=? AND due_date<=? AND assigned_to=? AND ?!=''
+      UNION SELECT id FROM recurring_period_rows WHERE is_deleted=0 AND status NOT IN ('Deleted','Dead') AND due_date>=? AND due_date<=? AND TRIM(LOWER(assigned_to_name))=LOWER(?) AND ?!=''
     ) GROUP BY category`).bind(week.weekStart, week.weekEnd, uid, uid, week.weekStart, week.weekEnd, name, name).all();
   const checklist = { planned: 0, done: 0, onTime: 0 };
   const byCategory = { daily: { planned: 0, done: 0, onTime: 0 }, weekly: { planned: 0, done: 0, onTime: 0 } };
