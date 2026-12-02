@@ -587,7 +587,7 @@ export async function routeReadOptimizations(req,env,url,mapTask=row=>row){
   if(url.pathname==='/mis/delegation-counts'){
     const start=url.searchParams.get('weekStart'),end=url.searchParams.get('weekEnd');
     if(!/^\d{4}-\d{2}-\d{2}$/.test(start||'')||!/^\d{4}-\d{2}-\d{2}$/.test(end||'')||start>end)throw new Error('Invalid MIS week');
-    const final="date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,''),NULLIF(t.start_date,''),NULLIF(t.completed_at,'')),'+5 hours','+30 minutes')";
+    const final="date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,'')),'+5 hours','+30 minutes')";
     const completedIst="date(NULLIF(t.completed_at,''),'+5 hours','+30 minutes')";
     const endIst="date(NULLIF(t.end_date,''),'+5 hours','+30 minutes')";
     const isLate=`(NULLIF(t.delayed_date,'') IS NOT NULL OR (${completedIst} IS NOT NULL AND ${endIst} IS NOT NULL AND ${completedIst}>${endIst}))`;
