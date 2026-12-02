@@ -175,9 +175,14 @@ export async function routeLifecycle(req,env,url,h){
     }
     statements.push(...await parentUpdate(env,task,status,{completed_at:completedAt,verified_at:verifiedAt},condition,guard));
     statements.push(env.DB.prepare("UPDATE tasks_current SET status=?,completed_at=?,verified_at=?,accepted_at=COALESCE(accepted_at,?),updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?").bind(status,completedAt,verifiedAt,now,now,task.task_id,task.status,task.updated_at||''));
+    if(d.actorName){
+      statements.push(env.DB.prepare("INSERT INTO logs (id, type, message, meta_json, created_at) VALUES (?, 'TASK_UPDATED', ?, ?, ?)").bind(id('log_'),`${task.task_id} ${action} by ${d.actorName}`,JSON.stringify({taskId:task.task_id,uid:d.actorUid||''}),now));
+    }
     await env.DB.batch(statements);const updated=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(task.task_id).first();assert(updated.status===status&&updated.updated_at===now,'Task changed; refresh',409);
-    await syncTaskCountChange(env,h,task,updated);
-    await refreshTaskMis(env,h,task,updated);
+    await Promise.all([
+      syncTaskCountChange(env,h,task,updated),
+      refreshTaskMis(env,h,task,updated),
+    ]);
     return response(h.taskFromRow(updated));
   }
   if(path==='/tasks/batch-verify'&&req.method==='POST'){

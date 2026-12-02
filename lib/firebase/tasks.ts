@@ -318,7 +318,7 @@ export async function adminCreateTask(
       throw new Error('Task creation returned no response');
     } catch (cfErr: any) {
       console.error('[Task creation] Cloudflare write failed or limit reached:', cfErr);
-      throw new Error(`Cloudflare database limit reached. Task could not be created: ${cfErr?.message || String(cfErr)}`);
+      throw new Error(`Task could not be created: ${cfErr?.message || String(cfErr)}`);
     }
   }
 

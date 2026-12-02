@@ -1,5 +1,5 @@
 import { routeLifecycle } from './lifecycle.js';
-import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount } from './read-optimizations.js';
+import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount, ensureTaskCountsTable } from './read-optimizations.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });

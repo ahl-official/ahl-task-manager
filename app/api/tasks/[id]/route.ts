@@ -53,7 +53,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     if (['complete', 'verify', 'uncomplete'].includes(action) && hasCloudflareApi()) {
       const result = cfTask(await cfApi('/tasks/' + encodeURIComponent(params.id) + '/lifecycle', {
-        method: 'POST', body: JSON.stringify({ action, actorUid: session.uid, actorRole: session.role })
+        method: 'POST', body: JSON.stringify({ action, actorUid: session.uid, actorRole: session.role, actorName: session.name })
       }))!;
       const shouldNotifyWa =
         action === 'complete' &&
@@ -62,21 +62,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         Boolean(task.handoffWa) &&
         task.handoffWa !== task.assignedToWa;
 
-      await Promise.allSettled([
-        shouldNotifyWa
-          ? (async () => {
-              const checkerUser = await adminGetUserByUid(task.handoffUid).catch(() => null);
-              if (!checkerUser || checkerUser.isActive !== false) {
-                await sendWhatsApp(
-                  task.handoffWa,
-                  msgTaskCompleted({ taskId: task.taskId, description: task.description, assignedToName: task.assignedToName }),
-                  task.taskId,
-                );
-              }
-            })()
-          : Promise.resolve(),
-        adminLog('TASK_UPDATED', params.id + ' ' + action + ' by ' + session.name, { taskId: params.id, uid: session.uid }),
-      ]);
+      if (shouldNotifyWa) {
+        await (async () => {
+          const checkerUser = await adminGetUserByUid(task.handoffUid).catch(() => null);
+          if (!checkerUser || checkerUser.isActive !== false) {
+            await sendWhatsApp(
+              task.handoffWa,
+              msgTaskCompleted({ taskId: task.taskId, description: task.description, assignedToName: task.assignedToName }),
+              task.taskId,
+            );
+          }
+        })().catch(() => {});
+      }
       updateTaskInReadCache(params.id, result);
       return NextResponse.json({ success: true, data: serializeTask(result) });
     }
