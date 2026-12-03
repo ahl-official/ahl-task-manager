@@ -470,7 +470,7 @@ async function routeAuth(req, env, path) {
 __name(routeAuth, "routeAuth");
 async function routeUsers(req, env, url) {
   if (url.pathname === "/users" && req.method === "GET") {
-    const rows = await env.DB.prepare("SELECT * FROM users ORDER BY name LIMIT 200").all();
+    const rows = await env.DB.prepare("SELECT * FROM users ORDER BY name").all();
     return json({ success: true, data: rows.results.map(userFromRow) });
   }
   if (url.pathname === "/users/by-wa" && req.method === "GET") {

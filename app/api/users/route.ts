@@ -25,8 +25,9 @@ export async function GET(req: NextRequest) {
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
   const scope = req.nextUrl.searchParams.get('scope');
+  const fresh = req.nextUrl.searchParams.get('fresh') === 'true';
   const activeOnly = req.nextUrl.searchParams.get('activeOnly') === 'true' || session.role !== 'admin';
-  const allUsers = await adminGetAllUsers();
+  const allUsers = await adminGetAllUsers({ fresh });
   let users = scope === 'shift' ? allUsers : filterUsersForSession(session, allUsers);
   if (activeOnly) {
     users = users.filter(u => u.isActive !== false);
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ success: true, data }, {
     headers: {
-      'Cache-Control': 'private, no-cache, must-revalidate',
+      'Cache-Control': fresh ? 'private, no-store, max-age=0' : 'private, no-cache, must-revalidate',
     },
   });
 }

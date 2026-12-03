@@ -74,7 +74,7 @@ export default function RecurringTemplatesModal({
 
   async function loadUsers() {
     try {
-      const res = await fetch('/api/users');
+      const res = await fetch('/api/users?fresh=true');
       const data = await res.json();
       if (data.success && Array.isArray(data.data)) {
         setUsers(data.data

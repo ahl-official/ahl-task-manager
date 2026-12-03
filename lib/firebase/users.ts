@@ -117,11 +117,11 @@ export async function adminGetUserByUid(uid: string): Promise<AHLUser | null> {
   });
 }
 
-export async function adminGetAllUsers(): Promise<AHLUser[]> {
-  return cachedFirestoreRead('users:all', LONG_READ_CACHE_TTL_MS, async () => {
+export async function adminGetAllUsers(options: { fresh?: boolean } = {}): Promise<AHLUser[]> {
+  const loadUsers = async () => {
     if (hasCloudflareApi()) {
       try {
-        const users = await cfApi<any[]>('/users');
+        const users = await cfApi<any[]>(options.fresh ? '/users?fresh=true' : '/users');
         return users.map(cfUser).filter(Boolean) as AHLUser[];
       } catch (err) {
         handleFirestoreReadError('adminGetAllUsers_cf', err);
@@ -130,13 +130,20 @@ export async function adminGetAllUsers(): Promise<AHLUser[]> {
     }
 
     try {
-      const snap = await adminDb.collection(COL).orderBy('name').limit(200).get();
+      const snap = await adminDb.collection(COL).orderBy('name').get();
       return snap.docs.map(d => d.data() as AHLUser);
     } catch (err) {
       handleFirestoreReadError('adminGetAllUsers', err);
       return [];
     }
-  }, []);
+  };
+
+  if (options.fresh) {
+    clearFirestoreReadCache('users:');
+    return loadUsers();
+  }
+
+  return cachedFirestoreRead('users:all', LONG_READ_CACHE_TTL_MS, loadUsers, []);
 }
 
 export async function adminCreateUser(user: Omit<AHLUser, 'createdAt' | 'updatedAt'>): Promise<void> {
@@ -145,6 +152,7 @@ export async function adminCreateUser(user: Omit<AHLUser, 'createdAt' | 'updated
       method: 'POST',
       body: JSON.stringify(user),
     });
+    clearFirestoreReadCache('users:');
     return;
   }
 
@@ -165,6 +173,7 @@ export async function adminUpdateUser(uid: string, data: Partial<AHLUser>): Prom
       method: 'PATCH',
       body: JSON.stringify({ uid, ...data }),
     });
+    clearFirestoreReadCache('users:');
     return;
   }
 
@@ -201,6 +210,7 @@ export async function adminUpdateUser(uid: string, data: Partial<AHLUser>): Prom
 export async function adminDeleteUser(uid: string): Promise<void> {
   if (hasCloudflareApi()) {
     await cfApi(`/users?uid=${encodeURIComponent(uid)}`, { method: 'DELETE' });
+    clearFirestoreReadCache('users:');
     return;
   }
 

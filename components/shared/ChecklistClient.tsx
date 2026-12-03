@@ -135,7 +135,7 @@ export default function ChecklistClient({
       fetchedChecklistKeys.current.clear();
       searchedKeys.current.clear();
     }
-    fetch('/api/users')
+    fetch('/api/users?fresh=true')
       .then(r => r.json())
       .then(json => {
         if (json.success && Array.isArray(json.data)) {

@@ -10,7 +10,7 @@ function normalizeRole(role: string) {
 export default async function CreateTaskPage() {
   const [session, users] = await Promise.all([
     getSession(),
-    adminGetAllUsers(),
+    adminGetAllUsers({ fresh: true }),
   ]);
   const activeUsers = users.filter(u => u.isActive).map(u => ({
     uid:        u.uid,

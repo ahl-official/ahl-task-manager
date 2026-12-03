@@ -88,18 +88,15 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
   }, [task.startDate, task.endDate, task.taskId, isDone, isAssignee, isAdmin]);
 
   useEffect(() => {
-    if (users && users.length > 0) {
-      setUserList(users.filter(u => u.isActive !== false));
-    } else {
-      fetch('/api/users')
-        .then(r => r.json())
-        .then(d => {
-          if (d.success && Array.isArray(d.data)) {
-            setUserList(d.data.filter((u: any) => u.isActive !== false));
-          }
-        })
-        .catch(() => { });
-    }
+    if (users?.length) setUserList(users.filter(u => u.isActive !== false));
+    fetch('/api/users?fresh=true')
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.data)) {
+          setUserList(d.data.filter((u: any) => u.isActive !== false));
+        }
+      })
+      .catch(() => { });
   }, [users]);
 
   useEffect(() => {

@@ -32,7 +32,7 @@ export default function ShiftTaskModal({
   useEffect(() => {
     setMounted(true);
     setFetchingUsers(true);
-    fetch('/api/users?scope=shift')
+    fetch('/api/users?scope=shift&fresh=true')
       .then(res => res.json())
       .then(data => {
         if (data.success && Array.isArray(data.data)) {

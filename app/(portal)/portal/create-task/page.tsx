@@ -18,7 +18,7 @@ export default async function PortalCreateTaskPage() {
     department: session.department,
     role: normalizeRole(session.role),
   };
-  const rawUsers = await adminGetAllUsers();
+  const rawUsers = await adminGetAllUsers({ fresh: true });
   const activeUsers = rawUsers
     .filter(u => u.isActive)
     .map(u => ({
