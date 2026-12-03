@@ -46,7 +46,6 @@ export async function routeLifecycle(req,env,url,h){
     assert(d.actorRole!=='intern','Interns cannot shift',403);
     const target=await env.DB.prepare('SELECT * FROM users WHERE uid=?').bind(d.targetUid||'').first();
     assert(target&&target.is_active!==0,'Target user missing or inactive');assert(target.uid!==task.assigned_to,'Select a different assignee');
-    if(['member','user'].includes(d.actorRole))assert(Boolean(d.actorDepartment)&&String(d.actorDepartment).toLowerCase()===String(target.department).toLowerCase(),'Target must be in your department',403);
     const childId=await h.nextTaskId(env),now=new Date().toISOString(),status='In Progress';
     const meta={parentTaskId:task.task_id,shiftedByUid:d.actorUid,shiftedByName:d.actorName,shiftedNote:String(d.shiftNote||'').slice(0,1000),shiftedAt:now};
     const childNote=note(task.notes,meta,`[Shifted by ${d.actorName} from ${task.task_id} to ${childId}]: ${meta.shiftedNote}`);
