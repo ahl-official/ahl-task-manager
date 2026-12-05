@@ -48,6 +48,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   let updatedTask: Awaited<ReturnType<typeof adminUpdateTaskStatus>> = null;
 
   try {
+    const isVoiceUpTask = String(task.notes || '').includes('[VOICEUP_ISSUE:');
+    if (isVoiceUpTask && ['complete', 'verify', 'uncomplete', 'dead'].includes(action)) {
+      return NextResponse.json({ success: false, error: 'VoiceUp-linked tasks must be resolved and accepted in VoiceUp' }, { status: 409 });
+    }
     if (action === 'uncomplete' && (task.category === 'One Time' || !task.category)) {
       return NextResponse.json({ success: false, error: 'Undo completion is only allowed for recurring tasks, not one-time tasks' }, { status: 400 });
     }
@@ -430,6 +434,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     return NextResponse.json({ success: true, data: { taskId: params.id, deleted: true } });
   } catch (err: any) {
     console.error(`DELETE /api/tasks/${params.id} error`, err);
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: err.message }, { status: err.status || 500 });
   }
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withRecurringTaskDates } from '@/lib/cloudflare/recurringTaskDates';
 import { getSession } from '@/lib/utils/auth';
+import { isAuthorizedSecret } from '@/lib/utils/secretAuth';
 import {
   adminCreateTask,
   adminGetAllTasks,
@@ -142,12 +143,14 @@ export async function GET(req: NextRequest) {
 // POST /api/tasks — create task (admin only)
 export async function POST(req: NextRequest) {
   const apiSecret = process.env.API_SHARED_SECRET;
+  const apiSecretPrev = process.env.API_SHARED_SECRET_PREVIOUS;
   const taskCreationSecret = process.env.TASK_CREATION_SECRET;
   const authHeader = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || req.headers.get('x-api-secret');
-  const isAutomation = Boolean(
-    (apiSecret && authHeader === apiSecret) ||
-    (taskCreationSecret && authHeader === taskCreationSecret)
-  );
+  const isAutomation = isAuthorizedSecret(authHeader, [
+    apiSecret,
+    apiSecretPrev,
+    taskCreationSecret,
+  ]);
   // A valid server credential takes precedence over browser cookies.
   let session = isAutomation
     ? {

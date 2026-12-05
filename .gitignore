@@ -101,4 +101,7 @@ cloudflare/err.txt
 scripts/
 *.sql
 !cloudflare/d1_migrations/recurring_task_date_lookup.sql
+!cloudflare/d1_migrations/voiceup_issues.sql
+!cloudflare/d1_migrations/voiceup_idempotency_outbox.sql
+!cloudflare/d1_migrations/voiceup_otp_hardening.sql
 *.mjs

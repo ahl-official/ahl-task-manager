@@ -69,6 +69,10 @@ export async function routeTrash(req, env, url, helpers) {
     if (!task) return json('Task not found', 404);
     if (task.status === 'Deleted') return json('Task is already deleted', 409);
     if (['Completed', 'Verified'].includes(task.status)) return json('Completed or verified tasks cannot be deleted', 409);
+    const voiceupIssue = await env.DB.prepare('SELECT id, status, accepted_at FROM voiceup_issues WHERE task_id=? LIMIT 1').bind(id).first().catch(() => null);
+    if (voiceupIssue && (voiceupIssue.status !== 'accepted' || !voiceupIssue.accepted_at)) {
+      return json('VoiceUp issue cannot be deleted until the original employee accepts the resolution', 409);
+    }
     if (['daily', 'weekly', 'monthly'].includes(String(task.category || '').toLowerCase())) return json('Use recurring task deletion', 400);
     await ensureDeletionsTable(env);
     const deletedBy = url.searchParams.get('deletedBy') || '';
@@ -158,9 +162,16 @@ export async function routeTrash(req, env, url, helpers) {
     let purgedDeletions = 0;
 
     // 1. One-time tasks: Check task_deletions index first (reads only matching IDs, 0 writes if none)
-    const oldDeletions = await env.DB.prepare(
-      'SELECT task_id FROM task_deletions WHERE deleted_at < ? LIMIT ?'
-    ).bind(cutoffDate, limit).all();
+    let oldDeletions;
+    try {
+      oldDeletions = await env.DB.prepare(
+        "SELECT task_id FROM task_deletions WHERE deleted_at < ? AND task_id NOT IN (SELECT task_id FROM voiceup_issues WHERE status != 'accepted' OR accepted_at IS NULL) LIMIT ?"
+      ).bind(cutoffDate, limit).all();
+    } catch {
+      oldDeletions = await env.DB.prepare(
+        'SELECT task_id FROM task_deletions WHERE deleted_at < ? LIMIT ?'
+      ).bind(cutoffDate, limit).all();
+    }
 
     const taskIds = (oldDeletions.results || []).map(r => r.task_id);
     if (taskIds.length > 0) {

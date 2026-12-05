@@ -15,6 +15,8 @@ type Env = {
   DB: D1Database;
   ARCHIVE: R2Bucket;
   API_SHARED_SECRET: string;
+  API_SHARED_SECRET_PREVIOUS?: string;
+  DISABLE_ALL_WHATSAPP?: string;
   WAHA_URL?: string;
   WAHA_SESSION?: string;
   WAHA_API_KEY?: string;
@@ -96,10 +98,28 @@ function corsHeaders(env: Env) {
   };
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ba = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ba.length, bb.length);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (ba[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0 && ba.length > 0;
+}
+
 function requireSecret(req: Request, env: Env) {
-  const expected = env.API_SHARED_SECRET;
   const got = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  return !!expected && got === expected;
+  if (!got) return false;
+  const candidates = [env.API_SHARED_SECRET, env.API_SHARED_SECRET_PREVIOUS].filter(Boolean) as string[];
+  if (candidates.length === 0) return false;
+  let matched = false;
+  for (const candidate of candidates) {
+    if (constantTimeEqual(got, candidate)) matched = true;
+  }
+  return matched;
 }
 
 async function body<T>(req: Request): Promise<T> {
@@ -244,6 +264,9 @@ function automationFromRow(row: any) {
 }
 
 async function sendWhatsApp(env: Env, to: string, message: string) {
+  if (env.DISABLE_ALL_WHATSAPP === 'true' || env.DISABLE_ALL_WHATSAPP === '1') {
+    return { ok: false, error: 'All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)' };
+  }
   const base = env.WAHA_URL?.replace(/\/$/, '');
   const session = env.WAHA_SESSION;
   if (!base) return { ok: false, error: 'WAHA_URL is not configured' };

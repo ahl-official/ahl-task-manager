@@ -1,6 +1,7 @@
 import { routeLifecycle } from './lifecycle.js';
 import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount, ensureTaskCountsTable } from './read-optimizations.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
+import { routeVoiceup } from './voiceup.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -255,10 +256,29 @@ function corsHeaders(env) {
   };
 }
 __name(corsHeaders, "corsHeaders");
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const enc = new TextEncoder();
+  const ba = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ba.length, bb.length);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (ba[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0 && ba.length > 0;
+}
+__name(constantTimeEqual, "constantTimeEqual");
 function requireSecret(req, env) {
-  const expected = env.API_SHARED_SECRET;
   const got = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  return !!expected && got === expected;
+  if (!got) return false;
+  const candidates = [env.API_SHARED_SECRET, env.API_SHARED_SECRET_PREVIOUS].filter(Boolean);
+  if (candidates.length === 0) return false;
+  let matched = false;
+  for (const candidate of candidates) {
+    if (constantTimeEqual(got, String(candidate))) matched = true;
+  }
+  return matched;
 }
 __name(requireSecret, "requireSecret");
 async function body(req) {
@@ -403,6 +423,9 @@ function automationFromRow(row) {
 }
 __name(automationFromRow, "automationFromRow");
 async function sendWhatsApp(env, to, message) {
+  if (env.DISABLE_ALL_WHATSAPP === "true" || env.DISABLE_ALL_WHATSAPP === "1") {
+    return { ok: false, error: "All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)" };
+  }
   const base = env.WAHA_URL?.replace(/\/$/, "");
   const session = env.WAHA_SESSION;
   if (!base) return { ok: false, error: "WAHA_URL is not configured" };
@@ -439,6 +462,13 @@ async function routeAuth(req, env, path) {
     const row = await env.DB.prepare("SELECT * FROM users WHERE wa_number_last10 = ? AND is_active = 1 LIMIT 1").bind(last10).first();
     const user = userFromRow(row);
     if (!user) return json({ success: false, error: "User not found or inactive" }, { status: 401 });
+    const windowStart = new Date(Date.now() - 10 * 60 * 1e3).toISOString();
+    const recentCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM otp_sessions WHERE uid = ? AND created_at >= ?"
+    ).bind(user.uid, windowStart).first();
+    if (Number(recentCount?.cnt || 0) >= 5) {
+      return json({ success: false, error: "Too many OTP requests. Please wait a few minutes and try again." }, { status: 429 });
+    }
     let random;
     do { random=crypto.getRandomValues(new Uint32Array(1))[0]; } while(random >= 4294800000);
     const otp=String(100000+random%900000);
@@ -458,7 +488,11 @@ async function routeAuth(req, env, path) {
     const session = await env.DB.prepare("SELECT * FROM otp_sessions WHERE id = ? LIMIT 1").bind(sessionId).first();
     if (!session || session.used_at) return json({ success: false, error: "OTP session expired or already used" }, { status: 401 });
     if (new Date(session.expires_at).getTime() < Date.now()) return json({ success: false, error: "OTP expired" }, { status: 401 });
-    if (session.otp_hash !== await sha256(`${sessionId}:${otp}`)) return json({ success: false, error: "Invalid OTP" }, { status: 401 });
+    if (Number(session.failed_attempts || 0) >= 5) return json({ success: false, error: "Too many invalid OTP attempts. Request a new OTP." }, { status: 429 });
+    if (session.otp_hash !== await sha256(`${sessionId}:${otp}`)) {
+      await env.DB.prepare("UPDATE otp_sessions SET failed_attempts = COALESCE(failed_attempts, 0) + 1 WHERE id = ?").bind(sessionId).run().catch(() => {});
+      return json({ success: false, error: "Invalid OTP" }, { status: 401 });
+    }
     const user = userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ? AND is_active = 1 LIMIT 1").bind(session.uid).first());
     if (!user) return json({ success: false, error: "User not found or inactive" }, { status: 401 });
     await env.DB.prepare("UPDATE otp_sessions SET used_at = ? WHERE id = ?").bind(nowIso(), sessionId).run();
@@ -3335,7 +3369,7 @@ var index_default = {
     if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
     const cached=getCachedRead(req,url);
     if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});
-    const response = await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
+    const response = await routeVoiceup(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
     if(req.method!=='GET'&&response.ok){invalidateReadCache();await syncCachedTasksFromMutation(req,url,response);}
     await cacheRead(req,url,response);
     return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...corsHeaders(wrappedEnv) } });

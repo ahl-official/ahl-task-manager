@@ -6,7 +6,7 @@ import { sendWhatsApp, msgLoginOtp } from '@/lib/waha';
 import { isFirestoreQuotaError } from '@/lib/firebase/errors';
 import { adminAuth } from '@/lib/firebase/admin';
 import type { AHLUser } from '@/types';
-import { cfEnvelope, hasCloudflareApi } from '@/lib/cloudflare/api';
+import { cfApi, CloudflareApiError, hasCloudflareApi } from '@/lib/cloudflare/api';
 
 function normalizeWa(raw: string) {
   return raw.replace(/\D/g, '');
@@ -128,12 +128,17 @@ export async function POST(req: NextRequest) {
     }
 
     if (hasCloudflareApi()) {
-      const response = await cfEnvelope('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ waNumber }),
-      }, { auth: false });
-
-      return NextResponse.json(response, { status: response.success ? 200 : 401 });
+      try {
+        const data = await cfApi<{ sessionId: string; expiresAt: string }>('/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ waNumber }),
+        }, { auth: false });
+        return NextResponse.json({ success: true, data });
+      } catch (err) {
+        const status = err instanceof CloudflareApiError ? err.status : 401;
+        const message = err instanceof Error ? err.message : 'Login failed';
+        return NextResponse.json({ success: false, error: message }, { status });
+      }
     }
 
     const user = await adminGetUserByWa(waNumber);

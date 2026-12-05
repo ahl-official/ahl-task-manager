@@ -9,24 +9,44 @@ const OTP_TTL_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 
 function getOtpSecret(): string {
-  return process.env.OTP_SECRET ?? process.env.CRON_SECRET ?? process.env.FIREBASE_PRIVATE_KEY ?? 'ahl-task-manager';
+  return process.env.OTP_SECRET || process.env.CRON_SECRET || process.env.FIREBASE_PRIVATE_KEY || 'ahl-task-manager';
 }
 
-function hashOtp(sessionId: string, otp: string): string {
+function getVerificationOtpSecrets(): string[] {
+  const disableLegacy = process.env.OTP_DISABLE_LEGACY_FALLBACK === 'true';
+  const candidates = process.env.OTP_SECRET && disableLegacy
+    ? [process.env.OTP_SECRET, process.env.OTP_SECRET_PREVIOUS]
+    : [
+        getOtpSecret(),
+        process.env.OTP_SECRET_PREVIOUS,
+        process.env.CRON_SECRET,
+        process.env.FIREBASE_PRIVATE_KEY,
+      ];
+  return Array.from(new Set(candidates.filter((v): v is string => Boolean(v))));
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  const actualBuffer = Buffer.from(a);
+  const expectedBuffer = Buffer.from(b);
+  return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+function hashOtp(sessionId: string, otp: string, secret = getOtpSecret()): string {
   return createHash('sha256')
-    .update(`${sessionId}:${otp}:${getOtpSecret()}`)
+    .update(`${sessionId}:${otp}:${secret}`)
     .digest('hex');
 }
 
-function signPayload(payload: string): string {
-  return createHmac('sha256', getOtpSecret()).update(payload).digest('base64url');
+function signPayload(payload: string, secret = getOtpSecret()): string {
+  return createHmac('sha256', secret).update(payload).digest('base64url');
 }
 
 function verifySignature(payload: string, signature: string): boolean {
-  const expected = signPayload(payload);
-  const actualBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
-  return actualBuffer.length === expectedBuffer.length && timingSafeEqual(actualBuffer, expectedBuffer);
+  return getVerificationOtpSecrets().some(secret => constantTimeHexEqual(signature, signPayload(payload, secret)));
+}
+
+function verifyOtpHash(sessionId: string, otp: string, expectedHash: string): boolean {
+  return getVerificationOtpSecrets().some(secret => constantTimeHexEqual(expectedHash, hashOtp(sessionId, otp, secret)));
 }
 
 export function generateOtp(): string {
@@ -83,7 +103,7 @@ export function verifyStatelessOtpSession(sessionToken: string, otp: string): AH
     throw new Error('OTP expired. Please request a new code.');
   }
 
-  if (data.otpHash !== hashOtp(data.id, otp)) {
+  if (!verifyOtpHash(data.id, otp, data.otpHash)) {
     throw new Error('Invalid OTP.');
   }
 
@@ -128,7 +148,7 @@ export async function verifyOtpSession(sessionId: string, otp: string): Promise<
     throw new Error('OTP expired. Please request a new code.');
   }
 
-  if (data.otpHash !== hashOtp(sessionId, otp)) {
+  if (!verifyOtpHash(sessionId, otp, data.otpHash)) {
     await ref.update({
       attempts: FieldValue.increment(1),
       updatedAt: Timestamp.now(),
