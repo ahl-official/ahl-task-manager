@@ -39,17 +39,19 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
   const isAdmin = role === 'admin' || userRole === 'admin';
   const isTimelySheet = task.createdBy === 'timely-sheet' || /^(office|salon|weekly)-/i.test(task.taskId);
   const isDone = task.status === 'Completed' || task.status === 'Verified' || task.status === 'Shifted (Completed)' || task.status === 'Shifted (Verified)';
-  const canDelete = isAdmin && !isTimelySheet && !isDone && task.category === 'One Time' && !task.parentTaskId && !task.childTaskId;
+  const isVoiceUpTask = String(task.notes || '').includes('[VOICEUP_ISSUE:');
+  const voiceUpIssueId = String(task.notes || '').match(/\[VOICEUP_ISSUE:([^\]]+)\]/)?.[1] || null;
+  const canDelete = isAdmin && !isVoiceUpTask && !isTimelySheet && !isDone && task.category === 'One Time' && !task.parentTaskId && !task.childTaskId;
   const isRecurring = ['daily', 'weekly', 'monthly', 'recurring'].includes(String(task.category || '').toLowerCase()) || Boolean((task as any).isRecurring);
   const today = indiaTodayKey();
   const isOverdue = task.status === 'Overdue' || (Boolean(task.endDate) && indiaDayOffset(today, indiaDateKey(task.endDate!)) < 0 && ['Pending Accept', 'In Progress', 'Delay Requested'].includes(task.status));
   const displayStatus = isOverdue ? 'Overdue' : (isRecurring && task.status === 'Verified' ? 'Completed' : task.status);
   const due = getDueBadge(task.endDate, displayStatus);
   const needsDates = !isDone && isAssignee && (task.status === 'In Progress' || task.status === 'Pending Accept') && !task.endDate;
-  const canChangeDead = !isTimelySheet && (isAssignee || isHandoff || isAdmin);
+  const canChangeDead = !isVoiceUpTask && !isTimelySheet && (isAssignee || isHandoff || isAdmin);
   const canShift = !isTimelySheet && canUserShiftTask(currentUser ?? { uid: currentUid, role: userRole }, task);
-  const canVerify = !isRecurring && !isTimelySheet && (isHandoff || isAdmin || isDelegator) && (task.status === 'Completed' || task.status === 'Shifted (Completed)');
-  const canEditChecker = isAdmin && !isTimelySheet && !isDone && (task.status === 'Pending Accept' || task.status === 'In Progress' || task.status === 'Shifted (Pending Accept)' || task.status === 'Shifted (In Progress)' || task.status === 'Delay Requested' || task.status === 'Overdue');
+  const canVerify = !isVoiceUpTask && !isRecurring && !isTimelySheet && (isHandoff || isAdmin || isDelegator) && (task.status === 'Completed' || task.status === 'Shifted (Completed)');
+  const canEditChecker = isAdmin && !isVoiceUpTask && !isTimelySheet && !isDone && (task.status === 'Pending Accept' || task.status === 'In Progress' || task.status === 'Shifted (Pending Accept)' || task.status === 'Shifted (In Progress)' || task.status === 'Delay Requested' || task.status === 'Overdue');
 
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState<string | null>(null);
@@ -319,6 +321,11 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
             <span className="text-xs font-mono font-medium text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md shrink-0">{task.taskId}</span>
             <span className={cn('badge text-[11px]', STATUS_COLORS[displayStatus])}>{displayStatus}</span>
             <span className={cn('badge text-[11px]', PRIORITY_COLORS[task.priority])}>{task.priority}</span>
+            {isVoiceUpTask && (
+              <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                VoiceUp{voiceUpIssueId ? ` · ${voiceUpIssueId}` : ''}
+              </span>
+            )}
             {task.createdByName && (
               <span className="text-[11px] text-gray-500 bg-gray-50 px-2 py-0.5 rounded-md border border-gray-200">
                 Created by: <strong className="font-medium text-gray-700">{task.createdByName}</strong>
@@ -683,7 +690,11 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
               <ActionButton label="Undo completion" onClick={() => doAction('uncomplete')} loading={loading === 'uncomplete'} color="blue" />
             )}
             {/* Assignee / Admin actions */}
-            {(isAssignee || isAdmin) && (
+            {isVoiceUpTask ? (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-800">
+                Managed by <strong>VoiceUp</strong> — resolution, acceptance, and closing must be completed in VoiceUp.
+              </div>
+            ) : (isAssignee || isAdmin) && (
               <div className="flex gap-2 flex-wrap w-full">
                 {['Pending Accept', 'In Progress', 'Overdue'].includes(task.status) && !task.childTaskId && !isDone && task.revisionStatus !== 'requested' && (
                   <ActionButton

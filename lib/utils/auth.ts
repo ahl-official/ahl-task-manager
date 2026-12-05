@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { cookies } from 'next/headers';
 import type { SessionUser, UserRole } from '@/types';
 
@@ -16,15 +17,37 @@ function fromBase64url(input: string): string {
   return Buffer.from(input, 'base64url').toString('utf8');
 }
 
-async function sign(value: string): Promise<string> {
+function getPrimarySessionSecret(): string {
   const configuredSecret = process.env.SESSION_SECRET || process.env.NEXTAUTH_SECRET;
   if (process.env.NODE_ENV === 'production' && (!configuredSecret || configuredSecret.length < 32)) {
     throw new Error('SESSION_SECRET must contain at least 32 characters in production');
   }
-  const secret = configuredSecret || 'ahl-dev-session-secret';
+  return configuredSecret || 'ahl-dev-session-secret';
+}
+
+function getVerificationSessionSecrets(): string[] {
+  const secrets = [getPrimarySessionSecret()];
+  const previous = process.env.SESSION_SECRET_PREVIOUS;
+  if (previous && !secrets.includes(previous)) {
+    secrets.push(previous);
+  }
+  return secrets;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+async function signWithSecret(value: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(value));
   return base64url(signature);
+}
+
+async function sign(value: string): Promise<string> {
+  return signWithSecret(value, getPrimarySessionSecret());
 }
 
 export async function createSessionCookie(user: SessionUser): Promise<string> {
@@ -38,7 +61,16 @@ export async function createSessionCookie(user: SessionUser): Promise<string> {
 export async function verifySessionCookie(sessionCookie: string): Promise<SessionUser | null> {
   try {
     const [payload, signature] = sessionCookie.split('.');
-    if (!payload || !signature || signature !== await sign(payload)) return null;
+    if (!payload || !signature) return null;
+    let verified = false;
+    for (const secret of getVerificationSessionSecrets()) {
+      const expected = await signWithSecret(payload, secret);
+      if (constantTimeEqual(signature, expected)) {
+        verified = true;
+        break;
+      }
+    }
+    if (!verified) return null;
     const decoded = JSON.parse(fromBase64url(payload));
     if (!decoded.exp || decoded.exp < Date.now()) return null;
     return {

@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { cfApi, dispatchVoiceupAssignmentNotification, withVoiceupSession } from '@/lib/voiceup/api';
+
+export const dynamic = 'force-dynamic';
+
+interface CreatedIssueResult {
+  issue: {
+    id: string;
+    waNotificationStatus?: string;
+  };
+  task: unknown;
+  deduplicated?: boolean;
+}
+
+export async function POST(req: NextRequest) {
+  return withVoiceupSession(async session => {
+    const body = await req.json();
+    const idempotencyKey = req.headers.get('x-idempotency-key') || body?.idempotencyKey || undefined;
+    const data = await cfApi<CreatedIssueResult>('/voiceup/issues', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: body?.title,
+        description: body?.description,
+        priority: body?.priority,
+        idempotencyKey,
+        actorUid: session.uid,
+        actorName: session.name,
+      }),
+    });
+
+    if (data?.issue?.id && data.issue.waNotificationStatus !== 'sent') {
+      await dispatchVoiceupAssignmentNotification(data.issue.id).catch(err => {
+        console.error('[VoiceUp API] Notification dispatch error:', err);
+      });
+    }
+
+    return NextResponse.json({ success: true, data }, { status: data?.deduplicated ? 200 : 201 });
+  });
+}

@@ -7,8 +7,16 @@ const WAHA_SESSION = process.env.WAHA_SESSION ?? 'default';
 const WAHA_API_KEY = process.env.WAHA_API_KEY ?? '';
 const PORTAL_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://ahl-task-manager.vercel.app';
 
+export function allWhatsAppDisabled(): boolean {
+  return process.env.DISABLE_ALL_WHATSAPP === 'true' || process.env.DISABLE_ALL_WHATSAPP === '1';
+}
+
+export function voiceupWhatsAppDisabled(): boolean {
+  return allWhatsAppDisabled() || process.env.DISABLE_VOICEUP_WHATSAPP === 'true' || process.env.DISABLE_VOICEUP_WHATSAPP === '1';
+}
+
 export function automatedWhatsAppDisabled(): boolean {
-  return process.env.DISABLE_WHATSAPP === 'true' || process.env.DISABLE_WHATSAPP === '1';
+  return allWhatsAppDisabled() || process.env.DISABLE_WHATSAPP === 'true' || process.env.DISABLE_WHATSAPP === '1';
 }
 
 function buildHeaders(): Record<string, string> {
@@ -171,6 +179,9 @@ export async function sendWhatsApp(
   taskId?: string,
   options?: { bypassDisable?: boolean; recipientUid?: string },
 ): Promise<SendWhatsAppResult> {
+  if (allWhatsAppDisabled()) {
+    return { ok: false, chatId: formatWaId(waNumber), error: 'All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)' };
+  }
   return enqueueSend(async () => {
     if (!process.env.WAHA_URL) {
       return { ok: true, chatId: formatWaId(waNumber) };
@@ -249,6 +260,9 @@ export async function sendWhatsAppFile(input: {
   taskId?: string;
   recipientUid?: string;
 }): Promise<SendWhatsAppResult> {
+  if (allWhatsAppDisabled()) {
+    return { ok: false, chatId: formatWaId(input.waNumber), error: 'All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)' };
+  }
   await getVinittWa().catch(() => { });
   if (automatedWhatsAppDisabled() || !process.env.WAHA_URL || isVinittWa(input.waNumber, input.recipientUid)) {
     return { ok: true, chatId: formatWaId(input.waNumber) };
@@ -306,6 +320,9 @@ export async function sendWhatsAppPdfFromDriveLink(
   message: string,
   recipientUid?: string,
 ): Promise<SendWhatsAppResult> {
+  if (allWhatsAppDisabled()) {
+    return { ok: false, chatId: formatWaId(waNumber), error: 'All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)' };
+  }
   await getVinittWa().catch(() => { });
   if (automatedWhatsAppDisabled() || !process.env.WAHA_URL || isVinittWa(waNumber, recipientUid)) {
     return { ok: true, chatId: formatWaId(waNumber) };

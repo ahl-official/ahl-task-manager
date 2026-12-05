@@ -20,7 +20,17 @@ export async function pendingVerification(env, url, mapTask) {
     page AS (SELECT * FROM (SELECT * FROM a UNION ALL SELECT * FROM b) ORDER BY created_at DESC,task_id DESC LIMIT 101)
     SELECT t.* FROM page p JOIN tasks_current t ON t.task_id=p.task_id ORDER BY p.created_at DESC,p.task_id DESC`)
     .bind(...binds, ...binds).all();
-  const rows = result.results || [];
+  let rows = result.results || [];
+  if (rows.length > 0) {
+    try {
+      const ids = rows.map(r => r.task_id);
+      const vuRes = await env.DB.prepare(
+        `SELECT task_id FROM voiceup_issues WHERE task_id IN (${ids.map(() => '?').join(',')}) AND status != 'accepted'`,
+      ).bind(...ids).all();
+      const blocked = new Set((vuRes.results || []).map(r => r.task_id));
+      if (blocked.size > 0) rows = rows.filter(r => !blocked.has(r.task_id));
+    } catch {}
+  }
   const page = rows.slice(0, 100);
   const last = page[page.length - 1];
   return new Response(JSON.stringify({ success: true, data: {
