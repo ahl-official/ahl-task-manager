@@ -5,6 +5,8 @@ import { Loader2, Settings as SettingsIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
+import { canAssignTask } from '@/lib/utils/hierarchy';
+import type { UserRole } from '@/types';
 
 interface IdeaPerson {
   uid: string | null;
@@ -27,7 +29,7 @@ interface Idea {
   createdAt: string;
 }
 
-type ActiveUser = { uid: string; name: string; department: string };
+type ActiveUser = { uid: string; name: string; department: string; role: UserRole };
 
 const STATUS_COLORS: Record<string, string> = {
   Open: 'bg-blue-100 text-blue-700',
@@ -42,11 +44,13 @@ export default function IdeasClient({
   isAdmin,
   role,
   myDepartment,
+  currentUid,
 }: {
   users: ActiveUser[];
   isAdmin: boolean;
-  role?: string;
+  role?: UserRole;
   myDepartment?: string;
+  currentUid?: string;
 }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [loading, setLoading] = useState(true);
@@ -211,9 +215,11 @@ export default function IdeasClient({
 
   function canCreateTaskFor(person: IdeaPerson): boolean {
     if (isIntern) return false;
-    if (!person.uid || !users.some(user => user.uid === person.uid)) return false;
+    const assignee = users.find(user => user.uid === person.uid);
+    if (!assignee) return false;
     if (isAdmin) return true;
-    return !!myDepartment && person.department === myDepartment;
+    return !!myDepartment && person.department === myDepartment
+      && canAssignTask({ uid: currentUid || '', role: role || 'member', department: myDepartment }, { ...assignee, isActive: true });
   }
 
   return (

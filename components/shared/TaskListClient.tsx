@@ -990,7 +990,13 @@ export default function TaskListClient({
           {isFetchingFilter && <Loader2 size={12} className="mr-1.5 animate-spin text-brand-600 inline" />}
           {filtered.length} loaded{role === 'user' && isRecurringFilter
             ? ' recent recurring tasks'
-            : !search.trim() && aggregateCards ? ` of ${aggregateCards.total} total` : search.trim() ? " matches (server lookup returns up to 100)" : " (total unavailable)"}
+            : fullScopedView
+              ? (!scopedDataReady ? '…' : ` of ${loadedCardCounts.total} total`)
+              : !search.trim() && aggregateCards
+                ? ` of ${aggregateCards.total} total`
+                : search.trim()
+                  ? " matches (server lookup returns up to 100)"
+                  : " (total unavailable)"}
         </div>
       </div>
 

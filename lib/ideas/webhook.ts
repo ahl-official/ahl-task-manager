@@ -64,7 +64,7 @@ async function resolvePerson(mentionId: string, waSession?: string): Promise<{ p
   };
 }
 
-const IDEA_COMMAND = /(?:^|\s)\/idea(?:\s|$)/i;
+const IDEA_COMMAND = /^\s*\/idea(?:\s|$)/i;
 
 export async function handleIdeaGroupMessage(params: { groupId: string; message: any; waSession?: string }): Promise<void> {
   const { groupId, message } = params;
