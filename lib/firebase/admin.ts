@@ -1,6 +1,7 @@
 import { getApps, initializeApp, cert, getApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { getMessaging } from 'firebase-admin/messaging';
 
 function initAdmin() {
   if (getApps().length > 0) return getApp();
@@ -19,8 +20,9 @@ function initAdmin() {
   });
 }
 
-const adminApp  = initAdmin();
-const adminDb   = getFirestore(adminApp);
-const adminAuth = getAuth(adminApp);
+const adminApp       = initAdmin();
+const adminDb        = getFirestore(adminApp);
+const adminAuth      = getAuth(adminApp);
+const adminMessaging = getMessaging(adminApp);
 
-export { adminApp, adminDb, adminAuth };
+export { adminApp, adminDb, adminAuth, adminMessaging };

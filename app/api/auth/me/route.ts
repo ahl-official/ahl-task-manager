@@ -8,5 +8,13 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
-  return NextResponse.json({ success: true, data: { user: session } });
+  return NextResponse.json({
+    success: true,
+    data: {
+      user: {
+        ...session,
+        isVoiceupAdmin: session.role === 'admin',
+      },
+    },
+  });
 }
