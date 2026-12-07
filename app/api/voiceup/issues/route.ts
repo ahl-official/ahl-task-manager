@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cfApi, dispatchVoiceupAssignmentNotification, withVoiceupSession } from '@/lib/voiceup/api';
+import { dispatchVoiceupPush } from '@/lib/voiceup/push';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +32,12 @@ export async function POST(req: NextRequest) {
     if (data?.issue?.id && data.issue.waNotificationStatus !== 'sent') {
       await dispatchVoiceupAssignmentNotification(data.issue.id).catch(err => {
         console.error('[VoiceUp API] Notification dispatch error:', err);
+      });
+    }
+
+    if (data?.issue?.id && !data?.deduplicated) {
+      await dispatchVoiceupPush(data.issue.id, 'issue_created').catch(err => {
+        console.error('[VoiceUp Push] Issue created push error:', err);
       });
     }
 

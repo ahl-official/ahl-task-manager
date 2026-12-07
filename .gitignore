@@ -104,6 +104,7 @@ scripts/
 !cloudflare/d1_migrations/voiceup_issues.sql
 !cloudflare/d1_migrations/voiceup_idempotency_outbox.sql
 !cloudflare/d1_migrations/voiceup_otp_hardening.sql
+!cloudflare/d1_migrations/voiceup_priority_sla_push.sql
 !cloudflare/d1_migrations/zzz_task_mis_effective_date_index.sql
 !cloudflare/d1_migrations/zzz_member_tasks_keyset_indexes.sql
 *.mjs

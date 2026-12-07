@@ -30,7 +30,15 @@ export async function POST(req: NextRequest) {
 
       const sessionCookie = await createSessionCookie(data.user);
       const headers = setSessionCookieHeaders(sessionCookie);
-      const res = NextResponse.json({ success: true, data: { user: data.user } });
+      const res = NextResponse.json({
+        success: true,
+        data: {
+          user: {
+            ...data.user,
+            isVoiceupAdmin: data.user.role === 'admin',
+          },
+        },
+      });
       res.headers.set('Set-Cookie', headers['Set-Cookie']);
       return res;
     }
