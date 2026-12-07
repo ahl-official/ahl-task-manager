@@ -353,7 +353,7 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
             </span>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 sm:grid sm:grid-cols-2 xl:grid-cols-3 sm:overflow-visible sm:pb-0 scrollbar-thin">
             {justAssignedTasks.map(task => {
               const createdAtMs = new Date(task.createdAt).getTime();
               const isFresh = Date.now() - createdAtMs <= NEW_ASSIGNMENT_WINDOW_MS;
@@ -362,7 +362,7 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
                   key={task.taskId}
                   type="button"
                   onClick={() => handleTaskClick(task)}
-                  className="card group flex min-h-[150px] flex-col justify-between p-4 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="card group flex min-h-[140px] sm:min-h-[150px] min-w-[250px] max-w-[270px] shrink-0 snap-start sm:min-w-0 sm:max-w-none flex-col justify-between p-4 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">

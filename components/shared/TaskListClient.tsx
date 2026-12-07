@@ -131,6 +131,7 @@ export default function TaskListClient({
   const [selectedTask, setSelected] = useState<TaskSerialized | null>(null);
   const [weekOnly, setWeekOnly] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [randomSeed, setRandomSeed] = useState(0);
   const [isSearchingServer, setIsSearchingServer] = useState(false);
   const [isFetchingFilter, setIsFetchingFilter] = useState(false);
   const [memberPageLoaded, setMemberPageLoaded] = useState(role !== 'user');
@@ -157,6 +158,7 @@ export default function TaskListClient({
 
   useEffect(() => {
     setMounted(true);
+    setRandomSeed(Math.floor(Math.random() * 1_000_000_000) + 1);
   }, []);
 
   // Load every page for the current member or selected admin user without a total-row cap.
@@ -499,12 +501,36 @@ export default function TaskListClient({
       const dueKey = recurring ? task.recurringDueDate : task.endDate ? indiaDateKey(task.endDate) : null;
       const status = recurring ? (task.recurringStatus || task.status) : task.status;
       const open = ['Pending', 'Pending Accept', 'In Progress', 'Delay Requested', 'Overdue', 'Shifted (Pending)', 'Shifted (Pending Accept)', 'Shifted (In Progress)'].includes(status);
-      if (open && dueKey === today) return 0;
-      if (open && (status === 'Overdue' || Boolean(dueKey && dueKey < today))) return 1;
-      return 2;
+      if (!open) return 3;
+      const isDueToday = dueKey === today;
+      const isOverdue = status === 'Overdue' || Boolean(dueKey && dueKey < today);
+      if ((isDueToday || isOverdue) && task.priority === 'High') return 0;
+      if (isDueToday) return 1;
+      if (isOverdue) return 2;
+      return 3;
     };
-    const compareMemberAttention = (left: TaskSerialized, right: TaskSerialized) =>
-      role === 'user' && categoryFilter === 'all' ? attentionRank(left) - attentionRank(right) : 0;
+    const priorityScore = (task: TaskSerialized) => (task.priority === 'High' ? 0 : task.priority === 'Medium' ? 1 : 2);
+    const randomTie = (taskId: string) => {
+      let h = randomSeed || 17;
+      for (let i = 0; i < taskId.length; i += 1) {
+        h = (Math.imul(h, 31) + taskId.charCodeAt(i)) >>> 0;
+      }
+      return h;
+    };
+    const compareMemberAttention = (left: TaskSerialized, right: TaskSerialized) => {
+      if (role !== 'user') return 0;
+      const leftRank = attentionRank(left);
+      const rightRank = attentionRank(right);
+      if (leftRank !== rightRank) return leftRank - rightRank;
+      if (leftRank === 0) {
+        return randomTie(left.taskId) - randomTie(right.taskId);
+      }
+      if (leftRank === 1 || leftRank === 2) {
+        const prioDiff = priorityScore(left) - priorityScore(right);
+        if (prioDiff !== 0) return prioDiff;
+      }
+      return 0;
+    };
 
     if (sortMode === 'recommended') {
       return [...rows].sort((left, right) => {
@@ -531,7 +557,7 @@ export default function TaskListClient({
       if (diff !== 0) return diff;
       return left.taskId.localeCompare(right.taskId);
     });
-  }, [taskItems, mineOnly, currentUid, currentUserName, search, statusFilter, priorityFilter, departmentFilter, userFilter, categoryFilter, sortMode, scheduleMap, recurringDefinitionView, weekOnly, role]);
+  }, [taskItems, mineOnly, currentUid, currentUserName, search, statusFilter, priorityFilter, departmentFilter, userFilter, categoryFilter, sortMode, scheduleMap, recurringDefinitionView, weekOnly, role, randomSeed]);
 
   const fullScopedView = role === 'user' || (role === 'admin' && userFilter !== 'all');
   const scopedDataReady = !fullScopedView || (memberPageLoaded && !memberPageLoading);
@@ -750,7 +776,7 @@ export default function TaskListClient({
             </span>
           </div>
 
-          <div className={cn('grid gap-3', role === 'user' ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-2 xl:grid-cols-4')}>
+          <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 sm:grid sm:grid-cols-2 xl:grid-cols-4 sm:overflow-visible sm:pb-0 scrollbar-thin">
             {justAssignedTasks.map(task => {
               const recurringDefinition = (recurringDefinitionView || role === 'user' || RECURRING_CATEGORIES.has(categoryFilter)) && RECURRING_CATEGORIES.has(normalizeCategory(task.category));
               const createdAtMs = new Date(task.createdAt).getTime();
@@ -760,7 +786,7 @@ export default function TaskListClient({
                   key={task.taskId}
                   type="button"
                   onClick={() => openTask(task)}
-                  className="card group flex min-h-[150px] flex-col justify-between p-4 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="card group flex min-h-[140px] sm:min-h-[150px] min-w-[250px] max-w-[270px] shrink-0 snap-start sm:min-w-0 sm:max-w-none flex-col justify-between p-4 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -792,7 +818,7 @@ export default function TaskListClient({
             })}
             {role === 'user' && (
               <button type="button" onClick={() => setWeekOnly(value => !value)}
-                className={cn('card flex min-h-[150px] flex-col items-center justify-center gap-2 border border-dashed p-4 text-center', weekOnly ? 'border-brand-500 bg-brand-50 text-brand-800 ring-2 ring-brand-300' : 'border-brand-300 text-brand-700 hover:bg-brand-50')}>
+                className={cn('card flex min-h-[140px] sm:min-h-[150px] min-w-[230px] max-w-[250px] shrink-0 snap-start sm:min-w-0 sm:max-w-none flex-col items-center justify-center gap-2 border border-dashed p-4 text-center', weekOnly ? 'border-brand-500 bg-brand-50 text-brand-800 ring-2 ring-brand-300' : 'border-brand-300 text-brand-700 hover:bg-brand-50')}>
                 <span className="text-sm font-semibold">This Week’s Newest Tasks</span>
                 <span className="text-xs text-gray-500">{newestWeekTasks.length} task{newestWeekTasks.length === 1 ? '' : 's'} · {weekOnly ? 'Showing this week · Clear' : 'Show in task list'}</span>
               </button>
@@ -1043,7 +1069,7 @@ export default function TaskListClient({
                         <Calendar size={10} className="text-amber-500 shrink-0" /> Set Date
                       </span>
                     ) : (
-                      <span className={cn('badge text-[10px]', due.color)}>{due.label}</span>
+                      <span className={cn('badge text-[10px]', role === 'user' && due.label === 'Due Today' ? 'bg-red-100 text-red-700' : due.color)}>{due.label}</span>
                     )}
                   </div>
                 </button>
@@ -1162,7 +1188,7 @@ export default function TaskListClient({
                           <Calendar size={11} className="text-amber-500 shrink-0" /> Set Date
                         </span>
                       ) : (
-                        <span className={cn('badge', due.color)}>{due.label}</span>
+                        <span className={cn('badge', role === 'user' && due.label === 'Due Today' ? 'bg-red-100 text-red-700' : due.color)}>{due.label}</span>
                       )}
                     </td>
                     <td className="px-4 py-3">

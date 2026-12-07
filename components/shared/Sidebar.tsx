@@ -56,10 +56,34 @@ export default function Sidebar({
   const router   = useRouter();
   const [open, setOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [pendingRevisions, setPendingRevisions] = useState<number | null>(null);
 
   useEffect(() => {
     setPendingHref(null);
   }, [pathname]);
+
+  useEffect(() => {
+    const onRevCount = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === 'number') setPendingRevisions(detail);
+    };
+    window.addEventListener('revisions-pending-count', onRevCount);
+    return () => window.removeEventListener('revisions-pending-count', onRevCount);
+  }, []);
+
+  useEffect(() => {
+    if (pendingRevisions !== null) return;
+    let cancelled = false;
+    fetch('/api/revisions?paginate=true&page=1&limit=1&status=pending', { cache: 'no-store' })
+      .then(res => res.json())
+      .then(json => {
+        if (!cancelled && json?.success && typeof json?.pagination?.total === 'number') {
+          setPendingRevisions(json.pagination.total);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [pendingRevisions]);
 
   const nav = role === 'admin'
     ? ADMIN_NAV
@@ -121,7 +145,12 @@ export default function Sidebar({
               )}
             >
               <Icon size={17} className={active ? 'text-brand-600' : ''} />
-              {label}
+              <span className="flex-1 truncate">{label}</span>
+              {(href === '/admin/revisions' || href === '/portal/revisions') && typeof pendingRevisions === 'number' && pendingRevisions > 0 && (
+                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingRevisions}
+                </span>
+              )}
             </Link>
           );
         })}

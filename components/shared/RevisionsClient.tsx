@@ -51,7 +51,7 @@ export default function RevisionsClient({
   const [pageLoading, setPageLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'resolved'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'resolved'>('pending');
   const [currentPage, setCurrentPage] = useState(1);
 
   // Tab counts
@@ -62,13 +62,17 @@ export default function RevisionsClient({
     return initialResolvedCount ?? startRevisions.filter((r: any) => r.status !== 'pending').length;
   });
 
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('revisions-pending-count', { detail: pendingCount }));
+  }, [pendingCount]);
+
   // Persistent task dictionary across all loaded pages
   const [taskMap, setTaskMap] = useState<Record<string, TaskSerialized>>(() => {
     return Object.fromEntries(startTasks.map((t: any) => [t.taskId, t]));
   });
 
   // Client-side Page Cache: key is `${statusFilter}_${debouncedSearch}_${page}`
-  const initialKey = 'all__1';
+  const initialKey = 'pending__1';
   const [cache, setCache] = useState<Record<string, {
     items: any[];
     pagination: PaginationMeta;
@@ -155,7 +159,7 @@ export default function RevisionsClient({
   }, [currentPage, statusFilter, debouncedSearch, cache]);
 
   // Items to render
-  const rawItems = currentCachedPage?.items ?? (currentPage === 1 && !debouncedSearch && statusFilter === 'all' ? startRevisions : []);
+  const rawItems = currentCachedPage?.items ?? (currentPage === 1 && !debouncedSearch && statusFilter === 'pending' ? startRevisions : []);
 
   // Sort: Pending first (newest createdAt first), then Resolved (newest decidedAt || createdAt first)
   const displayItems = useMemo(() => {
@@ -177,7 +181,7 @@ export default function RevisionsClient({
   }, [rawItems]);
 
   const currentPagination: PaginationMeta = currentCachedPage?.pagination || (
-    currentPage === 1 && !debouncedSearch && statusFilter === 'all'
+    currentPage === 1 && !debouncedSearch && statusFilter === 'pending'
       ? startPagination
       : {
           page: currentPage,
@@ -218,17 +222,21 @@ export default function RevisionsClient({
         decidedAt: data.data?.decidedAt || new Date().toISOString(),
       };
 
-      // Update cached revision pages and their counts locally instead of reloading the entire portal.
+      // Update cached pending pages and clear resolved/all caches so switching tabs loads fresh items.
       setCache(previous => {
-        const next = { ...previous };
+        const next: typeof previous = {};
         for (const [key, page] of Object.entries(previous)) {
           const view = key.slice(0, key.indexOf('_'));
+          if (wasPending && updatedRevision.status !== 'pending' && (view === 'resolved' || view === 'all')) {
+            continue;
+          }
           const containsRevision = page.items.some((revision: any) => revision.id === revisionId);
           const shouldRemove = view === 'pending' && updatedRevision.status !== 'pending';
-          const totalDelta = wasPending && updatedRevision.status !== 'pending'
-            ? view === 'pending' ? -1 : view === 'resolved' ? 1 : 0
-            : 0;
-          if (!containsRevision && totalDelta === 0) continue;
+          const totalDelta = wasPending && updatedRevision.status !== 'pending' && view === 'pending' ? -1 : 0;
+          if (!containsRevision && totalDelta === 0) {
+            next[key] = page;
+            continue;
+          }
           const total = Math.max(0, page.pagination.total + totalDelta);
           next[key] = {
             items: shouldRemove
@@ -447,18 +455,6 @@ export default function RevisionsClient({
         <div className="flex w-full sm:w-auto items-center gap-1 sm:gap-1.5 shrink-0 bg-gray-100/80 p-1 rounded-xl overflow-x-auto">
           <button
             type="button"
-            onClick={() => handleStatusFilterChange('all')}
-            className={cn(
-              'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap text-center',
-              statusFilter === 'all'
-                ? 'bg-white text-gray-900 shadow-2xs'
-                : 'text-gray-600 hover:text-gray-900'
-            )}
-          >
-            All
-          </button>
-          <button
-            type="button"
             onClick={() => handleStatusFilterChange('pending')}
             className={cn(
               'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap',
@@ -480,6 +476,18 @@ export default function RevisionsClient({
             )}
           >
             Resolved ({resolvedCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => handleStatusFilterChange('all')}
+            className={cn(
+              'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap text-center',
+              statusFilter === 'all'
+                ? 'bg-white text-gray-900 shadow-2xs'
+                : 'text-gray-600 hover:text-gray-900'
+            )}
+          >
+            All ({pendingCount + resolvedCount})
           </button>
         </div>
       </div>

@@ -205,89 +205,175 @@ export default function IdeasClient({
       ) : rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 py-16 text-center text-sm text-gray-400">No ideas here yet</div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="min-w-full divide-y divide-gray-100 text-sm">
-            <thead className="bg-gray-50 text-left text-xs font-medium uppercase text-gray-500">
-              <tr>
-                <th className="px-4 py-2">Idea</th>
-                <th className="px-4 py-2">Tagged people / departments</th>
-                <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2">Date</th>
-                <th className="px-4 py-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {rows.map(idea => {
-                const anyTaskCreated = idea.people.some(p => p.taskCreated);
-                return (
-                  <tr key={idea.id} className="align-top">
-                    <td className="px-4 py-3 max-w-md">
-                      <div className="font-mono text-[11px] text-gray-400">{idea.id}</div>
-                      <div className="whitespace-pre-wrap text-gray-800">{idea.content}</div>
-                      {idea.createdByName && <div className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</div>}
-                      {idea.deadRemark && <div className="mt-1 text-[11px] text-amber-700">Dead remark: {idea.deadRemark}</div>}
-                    </td>
-                    <td className="px-4 py-3 space-y-2">
-                      {idea.people.length === 0 && <span className="text-gray-400">Unassigned</span>}
-                      {idea.people.map((p, idx) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <div>
-                            <div className="font-medium text-gray-800">
-                              {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
-                            </div>
-                            <div className="text-[11px] text-gray-500">{p.department}</div>
-                            {p.linkedTaskId && <div className="text-[11px] text-green-700">→ {p.linkedTaskId}</div>}
-                          </div>
-                          {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
-                            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-green-700">
-                              <input
-                                type="checkbox"
-                                checked={(selectedPeople[idea.id] || []).includes(idx)}
-                                onChange={() => toggleSelectedPerson(idea.id, idx)}
-                                disabled={creatingIdeaId === idea.id}
-                              />
-                              Select
-                            </label>
-                          )}
-                        </div>
-                      ))}
-                      {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleCreateTasks(idea)}
-                          disabled={creatingIdeaId === idea.id}
-                          className="rounded-md bg-green-700 px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
-                        >
-                          {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
+        <>
+          {/* Mobile Card View */}
+          <div className="md:hidden space-y-3">
+            {rows.map(idea => {
+              const anyTaskCreated = idea.people.some(p => p.taskCreated);
+              return (
+                <div key={`m-${idea.id}`} className="card p-4 space-y-3 border border-gray-200 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-brand-600">{idea.id}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-gray-400">{formatDate(idea.createdAt)}</span>
                       <span className={cn('badge text-[10px]', STATUS_COLORS[idea.status])}>{idea.status}</span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{formatDate(idea.createdAt)}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-col gap-1 text-xs">
-                        {(isAdmin || role === 'leader') && idea.status === 'Open' && (
-                          <button onClick={() => handleReassign(idea)} className="text-brand-600 hover:underline text-left">Reassign</button>
-                        )}
-                        {idea.status === 'Open' && !anyTaskCreated && (
-                          <button onClick={() => handleMarkDead(idea)} className="text-amber-700 hover:underline text-left">Mark Dead</button>
-                        )}
-                        {isAdmin && idea.status === 'Dead Requested' && (
-                          <>
-                            <button onClick={() => handleDecideDead(idea, 'approve')} className="text-gray-700 hover:underline text-left">Approve Dead</button>
-                            <button onClick={() => handleDecideDead(idea, 'reject')} className="text-gray-700 hover:underline text-left">Reopen</button>
-                          </>
-                        )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{idea.content}</p>
+                    {idea.createdByName && <p className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</p>}
+                    {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead remark: {idea.deadRemark}</p>}
+                  </div>
+
+                  <div className="border-t border-gray-100 pt-2.5 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Tagged People</p>
+                    {idea.people.length === 0 ? (
+                      <span className="inline-block text-xs text-gray-400">Unassigned</span>
+                    ) : (
+                      <div className="space-y-2">
+                        {idea.people.map((p, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-2.5 py-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-gray-800 truncate">
+                                {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
+                              </div>
+                              <div className="text-[11px] text-gray-500">{p.department}</div>
+                              {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">→ {p.linkedTaskId}</div>}
+                            </div>
+                            {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
+                              <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-green-700 shrink-0">
+                                <input
+                                  type="checkbox"
+                                  checked={(selectedPeople[idea.id] || []).includes(idx)}
+                                  onChange={() => toggleSelectedPerson(idea.id, idx)}
+                                  disabled={creatingIdeaId === idea.id}
+                                />
+                                Select
+                              </label>
+                            )}
+                          </div>
+                        ))}
                       </div>
-                    </td>
+                    )}
+                    {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleCreateTasks(idea)}
+                        disabled={creatingIdeaId === idea.id}
+                        className="w-full rounded-lg bg-green-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
+                      >
+                        {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2.5 text-xs">
+                    {(isAdmin || role === 'leader') && idea.status === 'Open' && (
+                      <button onClick={() => handleReassign(idea)} className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-medium text-brand-700">Reassign</button>
+                    )}
+                    {idea.status === 'Open' && !anyTaskCreated && (
+                      <button onClick={() => handleMarkDead(idea)} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800">Mark Dead</button>
+                    )}
+                    {isAdmin && idea.status === 'Dead Requested' && (
+                      <>
+                        <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 font-medium text-gray-800">Approve Dead</button>
+                        <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700">Reopen</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block card overflow-hidden p-0 border border-gray-200 bg-white shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-100 text-sm">
+                <thead className="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th className="px-4 py-3">Idea</th>
+                    <th className="px-4 py-3">Tagged people / departments</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-gray-100 bg-white">
+                  {rows.map(idea => {
+                    const anyTaskCreated = idea.people.some(p => p.taskCreated);
+                    return (
+                      <tr key={idea.id} className="align-top hover:bg-gray-50/60 transition-colors">
+                        <td className="px-4 py-3.5 max-w-md">
+                          <div className="font-mono text-[11px] font-medium text-brand-600">{idea.id}</div>
+                          <div className="mt-0.5 whitespace-pre-wrap text-gray-900 font-medium">{idea.content}</div>
+                          {idea.createdByName && <div className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</div>}
+                          {idea.deadRemark && <div className="mt-1 text-[11px] text-amber-700">Dead remark: {idea.deadRemark}</div>}
+                        </td>
+                        <td className="px-4 py-3.5 space-y-2">
+                          {idea.people.length === 0 && <span className="text-xs text-gray-400">Unassigned</span>}
+                          {idea.people.map((p, idx) => (
+                            <div key={idx} className="flex items-center gap-2 rounded-lg bg-gray-50/80 px-2.5 py-1.5">
+                              <div>
+                                <div className="font-medium text-gray-800">
+                                  {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
+                                </div>
+                                <div className="text-[11px] text-gray-500">{p.department}</div>
+                                {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">→ {p.linkedTaskId}</div>}
+                              </div>
+                              {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
+                                <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-green-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={(selectedPeople[idea.id] || []).includes(idx)}
+                                    onChange={() => toggleSelectedPerson(idea.id, idx)}
+                                    disabled={creatingIdeaId === idea.id}
+                                  />
+                                  Select
+                                </label>
+                              )}
+                            </div>
+                          ))}
+                          {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCreateTasks(idea)}
+                              disabled={creatingIdeaId === idea.id}
+                              className="rounded-md bg-green-700 px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                            >
+                              {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span className={cn('badge text-[10px]', STATUS_COLORS[idea.status])}>{idea.status}</span>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-gray-500 whitespace-nowrap">{formatDate(idea.createdAt)}</td>
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="inline-flex flex-col items-end gap-1.5 text-xs">
+                            {(isAdmin || role === 'leader') && idea.status === 'Open' && (
+                              <button onClick={() => handleReassign(idea)} className="rounded-md border border-brand-200 bg-brand-50 px-2.5 py-1 font-medium text-brand-700 hover:bg-brand-100">Reassign</button>
+                            )}
+                            {idea.status === 'Open' && !anyTaskCreated && (
+                              <button onClick={() => handleMarkDead(idea)} className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100">Mark Dead</button>
+                            )}
+                            {isAdmin && idea.status === 'Dead Requested' && (
+                              <>
+                                <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100">Approve Dead</button>
+                                <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50">Reopen</button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );
