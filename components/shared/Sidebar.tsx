@@ -79,9 +79,9 @@ export default function Sidebar({
   const currentPath = pendingHref || pathname;
 
   const SidebarContent = () => (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full min-h-0 flex-col">
       {/* Logo */}
-      <div className="px-5 py-5 border-b border-gray-100">
+      <div className="shrink-0 px-5 py-5 border-b border-gray-100">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center">
             AHL
@@ -94,7 +94,7 @@ export default function Sidebar({
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
         {nav.map(({ href, icon: Icon, label }) => {
           const active =
             currentPath === href ||
@@ -128,7 +128,7 @@ export default function Sidebar({
       </nav>
 
       {/* User */}
-      <div className="px-3 pb-4 border-t border-gray-100 pt-3">
+      <div className="shrink-0 px-3 pb-4 border-t border-gray-100 pt-3">
         <div className="flex items-center gap-3 px-3 py-2 mb-1">
           <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 text-xs font-semibold flex items-center justify-center">
             {session.name.slice(0, 2).toUpperCase()}
