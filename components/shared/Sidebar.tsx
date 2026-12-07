@@ -20,7 +20,6 @@ const ADMIN_NAV = [
   { href: '/admin',             icon: LayoutDashboard, label: 'Dashboard' },
   { href: '/admin/checklist',   icon: ListChecks,      label: 'Checklist'  },
   { href: '/admin/checklist-tasklist', icon: ClipboardList, label: 'Task List' },
-  { href: '/admin/ideas',       icon: Lightbulb,       label: 'Idea List'  },
   { href: '/admin/fms',         icon: Layers,          label: 'FMS'        },
   { href: '/admin/tasks',       icon: CheckSquare,     label: 'All Tasks'  },
   { href: '/admin/deleted',     icon: Trash2,          label: 'Deleted'    },
@@ -30,6 +29,7 @@ const ADMIN_NAV = [
   { href: '/admin/scores',      icon: BarChart2,       label: 'Scores'     },
   { href: '/admin/monthly-scores', icon: BarChart2,    label: 'Monthly Scores' },
   { href: '/admin/users',       icon: Users,           label: 'Team'       },
+  { href: '/admin/ideas',       icon: Lightbulb,       label: 'Idea List'  },
   { href: '/admin/help',        icon: HelpCircle,      label: 'Help'       },
 ];
 
@@ -39,9 +39,9 @@ const USER_NAV = [
   { href: '/portal/fms',         icon: Layers,          label: 'FMS'            },
   { href: '/portal/department',  icon: Building2,       label: 'Dept Tasks'     },
   { href: '/portal/revisions',   icon: RefreshCw,       label: 'Revisions'      },
-  { href: '/portal/ideas',       icon: Lightbulb,       label: 'Idea List'      },
   { href: '/portal/create-task', icon: PlusCircle,      label: 'Create Task'    },
   { href: '/portal/scores',      icon: BarChart2,       label: 'My Score'       },
+  { href: '/portal/ideas',       icon: Lightbulb,       label: 'Idea List'      },
   { href: '/portal/help',        icon: HelpCircle,      label: 'Help'           },
 ];
 
