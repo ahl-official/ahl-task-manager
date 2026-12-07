@@ -20,9 +20,10 @@ interface Props {
   currentUser?: { uid: string; name: string; role: UserRole; department?: string };
 }
 
-function emitTaskUpdated(taskData: any) {
+function emitTaskUpdated(taskData: any, scoreChanged = false) {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('task-status-updated', { detail: taskData }));
+    if (scoreChanged) window.dispatchEvent(new CustomEvent('task-score-updated', { detail: taskData }));
     try {
       const bc = new BroadcastChannel('ahl-task-updates');
       bc.postMessage({ type: 'task-updated', task: taskData });
@@ -91,14 +92,6 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
 
   useEffect(() => {
     if (users?.length) setUserList(users.filter(u => u.isActive !== false));
-    fetch('/api/users?fresh=true')
-      .then(r => r.json())
-      .then(d => {
-        if (d.success && Array.isArray(d.data)) {
-          setUserList(d.data.filter((u: any) => u.isActive !== false));
-        }
-      })
-      .catch(() => { });
   }, [users]);
 
   useEffect(() => {
@@ -135,6 +128,20 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
     }
   }
 
+  async function beginEditChecker() {
+    setSelectedCheckerUid(task.handoffUid || '');
+    setIsEditingChecker(true);
+    try {
+      const response = await fetch('/api/users?fresh=true', { cache: 'no-store' });
+      const data = await response.json();
+      if (data.success && Array.isArray(data.data)) {
+        setUserList(data.data.filter((user: any) => user.isActive !== false));
+      }
+    } catch {
+      // Keep using the users already supplied by the page if the fresh read fails.
+    }
+  }
+
   async function doAction(action: string, extra: Record<string, string> = {}) {
     setLoading(action);
     try {
@@ -159,7 +166,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
       toast.success(data.message || successMessage[action] || 'Task updated successfully');
       if (['dead', 'remark', 'revive'].includes(action)) setRemark('');
       onUpdate(data.data);
-      emitTaskUpdated(data.data);
+      emitTaskUpdated(data.data, task.status !== data.data?.status);
       return true;
     } catch (err: any) {
       toast.error(err.message ?? 'Action failed');
@@ -214,7 +221,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
       };
       setShowRevision(false);
       onUpdate(updatedTask);
-      emitTaskUpdated(updatedTask);
+      emitTaskUpdated(updatedTask, task.status !== updatedTask.status);
     } catch (err: any) {
       toast.error(err.message ?? 'Failed to submit revision');
     } finally {
@@ -259,7 +266,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
       setPendingApprovalDates(null);
       setIsEditingDates(false);
       onUpdate(updatedTask);
-      emitTaskUpdated(updatedTask);
+      emitTaskUpdated(updatedTask, task.status !== updatedTask.status);
     } catch (err: any) {
       toast.error(err.message ?? 'Failed to submit due date for approval');
     } finally {
@@ -302,7 +309,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
           : (task.status === 'Delay Requested' ? 'In Progress' : task.status),
       };
       onUpdate(updatedTask);
-      emitTaskUpdated(updatedTask);
+      emitTaskUpdated(updatedTask, task.status !== updatedTask.status);
     } catch (err: any) {
       toast.error(err.message ?? 'Failed');
     } finally {
@@ -420,10 +427,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
                     {canEditChecker && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedCheckerUid(task.handoffUid || '');
-                          setIsEditingChecker(true);
-                        }}
+                        onClick={beginEditChecker}
                         className="p-1 rounded text-gray-400 hover:text-brand-600 hover:bg-brand-50 transition shrink-0"
                         title="Edit Checker"
                       >
@@ -572,12 +576,19 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
             </div>
           )}
 
-          {task.notes && (
-            <div className="bg-gray-50 rounded-xl p-3 min-w-0">
-              <p className="text-xs text-gray-500 font-medium mb-1">Notes</p>
-              <p className="whitespace-pre-line text-sm text-gray-700 break-words [overflow-wrap:anywhere]">{task.notes}</p>
-            </div>
-          )}
+          {(() => {
+            const displayNotes = (task.notes || '')
+              .replace(/\n?\[AHL_SHIFT \{[^\n]*\}\]/g, '')
+              .replace(/(\[Shifted by [^\]]+\]):\s*(?=\n|$)/g, '$1')
+              .trim();
+            if (!displayNotes) return null;
+            return (
+              <div className="bg-gray-50 rounded-xl p-3 min-w-0">
+                <p className="text-xs text-gray-500 font-medium mb-1">Notes</p>
+                <p className="whitespace-pre-line text-sm text-gray-700 break-words [overflow-wrap:anywhere]">{displayNotes}</p>
+              </div>
+            );
+          })()}
 
           {task.status === 'Dead Requested' && (
             <div className="flex gap-3 rounded-md border border-rose-200 bg-rose-50 p-3 text-rose-800">

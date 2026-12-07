@@ -50,6 +50,12 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
   const monthName = MONTHS[month - 1] || 'Month';
 
   useEffect(() => {
+    const handleTaskScoreUpdate = () => {
+      // The mutation updates the affected weekly snapshot; this tab only needs to reload it.
+      monthlyReports.clear();
+      forceRefresh.current = false;
+      setRefreshVersion(value => value + 1);
+    };
     const refresh = (event: Event) => {
       const scope = (event as CustomEvent).detail?.scope;
       if (scope && scope !== 'all' && scope !== 'scores') return;
@@ -57,8 +63,12 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
       forceRefresh.current = true;
       setRefreshVersion(value => value + 1);
     };
+    window.addEventListener('task-score-updated', handleTaskScoreUpdate);
     window.addEventListener('app-global-refresh', refresh);
-    return () => window.removeEventListener('app-global-refresh', refresh);
+    return () => {
+      window.removeEventListener('task-score-updated', handleTaskScoreUpdate);
+      window.removeEventListener('app-global-refresh', refresh);
+    };
   }, []);
 
   useEffect(() => {

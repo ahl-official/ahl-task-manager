@@ -7,7 +7,9 @@ import {
   msgTaskAccepted,
   msgTaskCompleted,
   msgReviseRedirect,
+  resolveLidToPhone,
 } from '@/lib/waha';
+import { handleIdeaGroupMessage } from '@/lib/ideas/webhook';
 import { Timestamp } from 'firebase-admin/firestore';
 import { formatDate } from '@/lib/utils';
 import { isWebhookAuthorized } from '@/lib/utils/webhookAuth';
@@ -39,13 +41,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    // Extract sender and text
-    const from = (
+    // Group messages (e.g. "/idea" capture) are handled entirely separately from the
+    // 1-to-1 command router below — a group's own id is never a user's WA number.
+    const chatId: string = String(message.from ?? message.sender?.id ?? message._data?.from ?? '').trim();
+    if (chatId.endsWith('@g.us')) {
+      const waSession = String(payload.session ?? '').trim() || undefined;
+      await handleIdeaGroupMessage({ groupId: chatId, message, waSession }).catch(err => {
+        console.error('[webhook] Idea group handling failed:', err);
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // Extract sender and text (1-to-1 DM commands)
+    const rawSenderId: string = String(
       message.from ??
       message.sender?.id ??
       message._data?.from ??
       ''
-    ).replace('@c.us', '').replace('@s.whatsapp.net', '');
+    ).trim();
+
+    // WhatsApp's privacy (LID) system can deliver the sender as "168951329857550@lid"
+    // instead of a phone number — resolve it first, or every lookup below silently fails.
+    let from: string;
+    if (rawSenderId.endsWith('@lid')) {
+      from = (await resolveLidToPhone(rawSenderId)) || '';
+    } else {
+      from = rawSenderId.replace('@c.us', '').replace('@s.whatsapp.net', '');
+    }
 
     const text: string = (
       message.body ??
@@ -58,7 +80,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    await adminLog('INBOUND_WA', `From ${from}: ${text}`, { meta: { from, text } });
+    await adminLog('INBOUND_WA', `From ${from}: ${text}`, { meta: { from, text, rawSenderId } });
 
     // Find user by WA number
     const user = await adminGetUserByWa(from);

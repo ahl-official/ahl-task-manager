@@ -4,7 +4,7 @@ import { cfApi, hasCloudflareApi } from '@/lib/cloudflare/api';
 import { computeMisScoresForWeek, misSnapshotId } from '@/lib/mis/compute';
 import type { MisArchiveRow, MisWeeklySnapshot, MisPersonScore } from '@/lib/mis/types';
 import { formatWeekLabel, getMisWeekPeriod, getPreviousMisWeekPeriod } from '@/lib/mis/week';
-import { normalizePersonName, isMisDeliveryExcluded } from '@/lib/utils/names';
+import { normalizePersonName } from '@/lib/utils/names';
 import { clearMisCache } from '@/lib/mis/cache';
 
 const WEEKLY = 'misWeekly';
@@ -327,92 +327,4 @@ export async function adminGetLatestMisByPerson(): Promise<MisWeeklySnapshot[]> 
     if (!existing || row.weekStart > existing.weekStart) latest.set(key, row);
   }
   return Array.from(latest.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/**
- * Generates and sends executive Weekly Performance PDF Reports via WhatsApp.
- */
-export async function generateAndSendWeeklyMisPdfReports(input?: {
-  weekStart?: string;
-  weekEnd?: string;
-  onlyName?: string;
-  dryRun?: boolean;
-}) {
-  const { automatedWhatsAppDisabled } = await import('@/lib/waha');
-  if (automatedWhatsAppDisabled()) {
-    console.log('[MIS weekly] WhatsApp is disabled — skipping automated weekly PDF reports');
-    return { sent: 0, skipped: true, reason: 'Automated WhatsApp is disabled', errors: [], total: 0 };
-  }
-
-  const weekMeta = input?.weekStart
-    ? getMisWeekPeriod(input.weekStart)
-    : getPreviousMisWeekPeriod();
-
-  const weekStart = input?.weekStart ?? weekMeta.weekStart;
-  const weekEnd = input?.weekEnd ?? weekMeta.weekEnd;
-  const scores = await computeMisScoresForWeek(weekStart, weekEnd);
-
-  const { adminGetAllUsers } = await import('@/lib/firebase/users');
-  const { buildWeeklyMisPdfAsync, weeklyMisPdfFilename } = await import('@/lib/mis/pdfReport');
-  const { sendWhatsAppFile } = await import('@/lib/waha');
-  const { getAllNotificationPreferences, isNotificationEnabled } = await import('@/lib/reminders/preferences');
-
-  const [users, allPrefs] = await Promise.all([
-    adminGetAllUsers().catch(() => []),
-    getAllNotificationPreferences().catch(() => ({})),
-  ]);
-  const byUid = new Map(users.map(u => [u.uid, u]));
-  const byName = new Map(users.map(u => [normalizePersonName(u.name), u]));
-
-  let sent = 0;
-  const errors: string[] = [];
-
-  for (const score of scores) {
-    const user = (score.uid ? byUid.get(score.uid) : undefined) ?? byName.get(normalizePersonName(score.name));
-    if (!user || user.isActive === false || !isNotificationEnabled(user, 'misReports', allPrefs)) {
-      console.log(`[MIS weekly] Skipped deactivated/disabled recipient (${score.name})`);
-      continue;
-    }
-    if (isMisDeliveryExcluded(user) || isMisDeliveryExcluded(score)) {
-      console.log(`[MIS weekly] Skipped excluded recipient (${score.name})`);
-      continue;
-    }
-    if (score.planned <= 0) continue;
-    if (input?.onlyName && !normalizePersonName(score.name).includes(normalizePersonName(input.onlyName))) {
-      continue;
-    }
-
-    const phone = score.waNumber || user.waNumber || '';
-    if (!phone) {
-      errors.push(`${score.name}: no WhatsApp number`);
-      continue;
-    }
-
-    if (input?.dryRun) continue;
-
-    try {
-      const pdf = await buildWeeklyMisPdfAsync(score, {
-        weekKey: weekMeta.weekKey,
-        weekStart,
-        weekEnd,
-      });
-      const filename = weeklyMisPdfFilename(score.name, weekMeta.weekKey);
-      const caption = `Hello ${score.name}, please find your Weekly Performance Report (Week ${weekMeta.weekKey}) attached.`;
-
-      const result = await sendWhatsAppFile({
-        waNumber: phone,
-        filename,
-        mimetype: 'application/pdf',
-        data: pdf,
-        caption,
-      });
-
-      if (result.ok) sent += 1;
-      else errors.push(`${score.name}: ${result.error || result.body || 'send failed'}`);
-    } catch (err) {
-      errors.push(`${score.name}: ${String(err)}`);
-    }
-  }
-
-  return { sent, errors, total: scores.length };
 }

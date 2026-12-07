@@ -458,6 +458,8 @@ export default function ChecklistClient({
         : item);
       setRows(serverUpdated);
       updateCacheRows(serverUpdated, row.category);
+      window.dispatchEvent(new CustomEvent('task-status-updated', { detail: { taskId: row.taskId, status: serverStatus, category: row.category } }));
+      window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { taskId: row.taskId, status: serverStatus, category: row.category } }));
       toast.success('Checklist task marked complete');
     } catch (err: any) {
       setRows(prevRows); // Rollback on failure
@@ -497,6 +499,8 @@ export default function ChecklistClient({
       setPageRows(updateCompleted);
       updateCacheRows(updateCompleted, category);
       setSelectedRowIds(new Set());
+      window.dispatchEvent(new CustomEvent('task-status-updated', { detail: { category, status: 'Completed', count: completedByKey.size } }));
+      if (completedByKey.size > 0) window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { category, status: 'Completed', count: completedByKey.size } }));
       toast.success(`${completedByKey.size} checklist task(s) marked complete`);
     } catch (err: any) {
       toast.error(err.message ?? 'Failed to complete selected checklist tasks');
@@ -540,6 +544,8 @@ export default function ChecklistClient({
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error);
+      window.dispatchEvent(new CustomEvent('task-status-updated', { detail: { taskId: row.taskId, status: 'Pending', category: row.category } }));
+      window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { taskId: row.taskId, status: 'Pending', category: row.category } }));
       toast.success('Marked as not completed');
     } catch (err: any) {
       setRows(prevRows);

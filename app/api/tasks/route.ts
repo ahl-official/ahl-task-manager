@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { waitUntil } from '@vercel/functions';
 import { withRecurringTaskDates } from '@/lib/cloudflare/recurringTaskDates';
 import { getSession } from '@/lib/utils/auth';
 import { isAuthorizedSecret } from '@/lib/utils/secretAuth';
@@ -26,7 +27,8 @@ import { filterTasksForSession } from '@/lib/utils/access';
 import { adminGetUserByUid, adminGetAllUsers } from '@/lib/firebase/users';
 import type { AHLUser } from '@/types';
 import { getPersonalTimelyTasks, mergePersonalDashboardTasks } from '@/lib/utils/timelyDashboard';
-import { hasCloudflareApi } from '@/lib/cloudflare/api';
+import { cfApi, hasCloudflareApi } from '@/lib/cloudflare/api';
+import { cfTask } from '@/lib/cloudflare/models';
 import { createRecurringTemplate } from '@/lib/cloudflare/recurring';
 import { indiaTodayKey } from '@/lib/utils/indiaDate';
 import { normalizePersonName, isMisDeliveryExcluded } from '@/lib/utils/names';
@@ -88,6 +90,54 @@ export async function GET(req: NextRequest) {
   };
 
   try {
+    // Member and selected-individual task views read direct cursor pages, avoiding task-cache staleness.
+    if (searchParams.get('memberAllTasks') === 'true') {
+      const requestedUid = searchParams.get('userUid');
+      let targetUid = session.uid;
+      let targetName = session.name;
+      // Any non-admin may page only their own task list (including interns and leaders).
+      if (!isAdmin) {
+        if (requestedUid && requestedUid !== session.uid) {
+          return NextResponse.json({ success: false, error: 'Users can only view their own tasks' }, { status: 403, headers: NO_CACHE_HEADERS });
+        }
+      } else if (isAdmin && requestedUid) {
+        const selectedUser = await adminGetUserByUid(requestedUid);
+        if (!selectedUser) return NextResponse.json({ success: false, error: 'Selected user was not found' }, { status: 404, headers: NO_CACHE_HEADERS });
+        targetUid = selectedUser.uid;
+        targetName = selectedUser.name;
+      } else {
+        return NextResponse.json({ success: false, error: 'A member account is required for this view' }, { status: 403, headers: NO_CACHE_HEADERS });
+      }
+      if (!hasCloudflareApi()) {
+        return NextResponse.json({ success: false, error: 'Member task paging requires the Cloudflare database' }, { status: 503, headers: NO_CACHE_HEADERS });
+      }
+
+      const params = new URLSearchParams({ uid: targetUid, name: targetName });
+      const taskCursor = searchParams.get('taskCursor');
+      const recurringCursor = searchParams.get('recurringCursor');
+      if (taskCursor) params.set('taskCursor', taskCursor);
+      if (recurringCursor) params.set('recurringCursor', recurringCursor);
+
+      const page = await cfApi<{
+        tasks: { items: any[]; hasMore: boolean; nextCursor: string | null };
+        recurring: { items: any[]; hasMore: boolean; nextCursor: string | null };
+      }>(`/tasks/member-page?${params}`);
+      const oneTimeTasks = page.tasks.items.map(cfTask).filter(Boolean) as Awaited<ReturnType<typeof adminGetTasksByAssignee>>;
+      const recurringTasks = page.recurring.items.map(cfTask).filter(Boolean) as Awaited<ReturnType<typeof adminGetTasksByAssignee>>;
+      const withDates = await withRecurringTaskDates(recurringTasks, true);
+
+      return NextResponse.json({
+        success: true,
+        data: [...oneTimeTasks, ...withDates].map(serializeTask),
+        pagination: {
+          taskHasMore: page.tasks.hasMore,
+          taskCursor: page.tasks.nextCursor,
+          recurringHasMore: page.recurring.hasMore,
+          recurringCursor: page.recurring.nextCursor,
+        },
+      }, { headers: NO_CACHE_HEADERS });
+    }
+
     if (wantCounts) {
       const counts = await adminGetTaskCounts(department, {
         fresh: isFresh,
@@ -165,6 +215,16 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   try {
     const body = await req.json();
+    if (body.ideaId != null) {
+      if (!hasCloudflareApi() || isAutomation || session.role === 'intern' || body.category !== 'One Time' || !Number.isInteger(body.ideaPersonIndex) || body.ideaPersonIndex < 0) {
+        return NextResponse.json({ success: false, error: 'Invalid idea task request' }, { status: 403 });
+      }
+      const idea = await cfApi<{ status: string; people: { department: string; taskCreated: boolean }[] }>(`/ideas/${encodeURIComponent(String(body.ideaId))}`);
+      const person = idea.people[body.ideaPersonIndex];
+      if (!person || person.taskCreated || idea.status !== 'Open' || (session.role !== 'admin' && person.department !== session.department)) {
+        return NextResponse.json({ success: false, error: 'Idea person is unavailable for task creation' }, { status: 409 });
+      }
+    }
 
     const desc = String(body.description || '').toLowerCase();
     const notes = String(body.notes || '').toLowerCase();
@@ -316,11 +376,7 @@ export async function POST(req: NextRequest) {
       const descText = String(body.description || '').trim();
       if (!descText) return NextResponse.json({ success: false, error: 'Description is required' }, { status: 400 });
 
-      // Generate standard T-XXXX taskId so recurring tasks NEVER receive an ugly rec_ template ID
-      const taskId = await generateTaskId();
-
       const d1Template = await createRecurringTemplate({
-        id: taskId,
         title: descText.split('\n')[0].slice(0, 100),
         description: descText,
         category: body.category,
@@ -335,32 +391,35 @@ export async function POST(req: NextRequest) {
         metadata: { startDate: targetDate, dueDate: targetDate },
       });
 
-      const effectiveTaskId = d1Template.id || taskId;
+      const effectiveTaskId = d1Template.id;
       const effectiveDescription = body.description;
 
-      await Promise.allSettled([
-        adminIncrementScore(assignee.uid, 'tasksAssigned'),
-        adminLog('TASK_CREATED', `Recurring task created (${body.category}): ${effectiveDescription}`, {
-          taskId: effectiveTaskId,
-          uid: session.uid,
-        }),
-        assignee.waNumber
-          ? sendWhatsApp(
-              assignee.waNumber,
-              msgRecurringTaskAssigned({
-                taskId: effectiveTaskId,
-                category: body.category,
-                description: effectiveDescription,
-                assignedToName: assignee.name,
-                priority: body.priority || 'Medium',
-                createdByName: session.name,
-                startDate: calculatedStartDate,
-                endDate: calculatedEndDate,
-              }),
-              effectiveTaskId,
-            ).catch(err => console.error('[Tasks API] Recurring task WAHA notification failed', err))
-          : Promise.resolve(),
-      ]);
+      // Run WhatsApp delivery, score increment, and audit log after returning 201 so task creation never waits.
+      waitUntil(
+        Promise.allSettled([
+          adminIncrementScore(assignee.uid, 'tasksAssigned'),
+          adminLog('TASK_CREATED', `Recurring task created (${body.category}): ${effectiveDescription}`, {
+            taskId: effectiveTaskId,
+            uid: session.uid,
+          }),
+          assignee.waNumber
+            ? sendWhatsApp(
+                assignee.waNumber,
+                msgRecurringTaskAssigned({
+                  taskId: effectiveTaskId,
+                  category: body.category,
+                  description: effectiveDescription,
+                  assignedToName: assignee.name,
+                  priority: body.priority || 'Medium',
+                  createdByName: session.name,
+                  startDate: calculatedStartDate,
+                  endDate: calculatedEndDate,
+                }),
+                effectiveTaskId,
+              ).catch(err => console.error('[Tasks API] Recurring task WAHA notification failed', err))
+            : Promise.resolve(),
+        ]),
+      );
 
       return NextResponse.json({
         success: true,
@@ -488,8 +547,9 @@ export async function POST(req: NextRequest) {
     ];
 
     // The Cloudflare create route already records TASK_CREATED.
+    const auditPromises: Promise<unknown>[] = [];
     if (!hasCloudflareApi()) {
-      waPromises.push(
+      auditPromises.push(
         adminLog('TASK_CREATED', `Task ${task.taskId} created`, {
           taskId: task.taskId,
           uid: session.uid,
@@ -497,7 +557,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await Promise.allSettled(waPromises);
+    await Promise.allSettled(auditPromises);
+    // Vercel keeps this work alive after the response; sendWhatsApp still enforces the shared 2s queue gap.
+    waitUntil(Promise.allSettled(waPromises));
 
     return NextResponse.json({ success: true, data: serializeTask(task) }, { status: 201 });
   } catch (err: any) {

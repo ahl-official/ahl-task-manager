@@ -172,6 +172,7 @@ export default function VerificationNotificationBell({
             bc.close();
           } catch {}
           window.dispatchEvent(new CustomEvent('task-status-updated', { detail: verifiedTasks[0] || {} }));
+          window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { verifiedIds: Array.from(verifiedIds) } }));
         }
 
         setItems(prev => prev.filter(t => !verifiedIds.has(t.taskId)));

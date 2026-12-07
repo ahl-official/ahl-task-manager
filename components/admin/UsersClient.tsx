@@ -707,17 +707,17 @@ export default function UsersClient({
           </div>
 
           <div className="card overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="max-h-[70vh] overflow-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-gray-100 bg-gray-50/75 text-xs text-gray-600 font-semibold">
-                    <th className="px-4 py-3 text-left">Team Member</th>
-                    <th className="px-3 py-3 text-left">WhatsApp</th>
-                    <th className="px-3 py-3 text-center">Daily PDF</th>
-                    <th className="px-3 py-3 text-center">Today&apos;s Tasks</th>
-                    <th className="px-3 py-3 text-center">2-Hr High Priority</th>
-                    <th className="px-3 py-3 text-center">MIS Reports</th>
-                    <th className="px-3 py-3 text-center">Open Salon Alert</th>
+                  <tr className="border-b border-gray-100 bg-gray-50 text-xs text-gray-600 font-semibold">
+                    <th className="sticky top-0 z-10 bg-gray-50 px-4 py-3 text-left">Team Member</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-left">WhatsApp</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">Daily PDF</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">Today&apos;s Tasks</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">2-Hr High Priority</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">MIS Reports</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">Open Salon Alert</th>
                   </tr>
                 </thead>
                 <tbody>

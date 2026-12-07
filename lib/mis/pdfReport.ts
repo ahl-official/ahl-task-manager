@@ -560,10 +560,12 @@ export async function buildWeeklyMisPdfAsync(
     borderColor: grayBorder,
     borderWidth: 1,
   });
-  page.drawText('MIS Score', {
-    x: rightBoxX + 40,
+  const boxTitle = 'Work Done On Time';
+  const boxTitleW = fontBold.widthOfTextAtSize(boxTitle, 10);
+  page.drawText(boxTitle, {
+    x: rightBoxX + Math.max(4, (rightBoxWidth - boxTitleW) / 2),
     y: startY - 15,
-    size: 11,
+    size: 10,
     font: fontBold,
     color: white,
   });
@@ -580,7 +582,8 @@ export async function buildWeeklyMisPdfAsync(
     borderWidth: 1,
   });
 
-  const mainScoreStr = score.gapPercent != null ? `${score.gapPercent.toFixed(2)}%` : '0.00%';
+  const displayScore = score.onTimeGapPercent ?? score.gapPercent;
+  const mainScoreStr = displayScore != null ? `${displayScore.toFixed(2)}%` : '0.00%';
   page.drawText(mainScoreStr, {
     x: rightBoxX + (mainScoreStr.length > 6 ? 12 : 24),
     y: startY - 80,

@@ -102,7 +102,8 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Invalid month or year' }, { status: 400 });
       }
       const current = getMisWeekPeriod();
-      const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekEnd < current.weekStart);
+      // Include the active week for the current month so newly completed work moves the monthly score immediately.
+      const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
       const snapshots = slots.length
         ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
         : [];
@@ -110,7 +111,7 @@ export async function GET(req: NextRequest) {
       for (let index = 0; index < slots.length; index += 2) {
         const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
           snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
-          preferSnapshot: true,
+          preferSnapshot: slot.weekStart < current.weekStart,
           fresh,
         })));
         for (const result of weeks) scores.push(...result.rows);

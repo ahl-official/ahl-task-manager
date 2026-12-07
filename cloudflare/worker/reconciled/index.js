@@ -1,5 +1,6 @@
 import { routeLifecycle } from './lifecycle.js';
 import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount, ensureTaskCountsTable } from './read-optimizations.js';
+import { routeIdeas } from './ideas.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
 import { routeVoiceup } from './voiceup.js';
 var __defProp = Object.defineProperty;
@@ -759,11 +760,78 @@ async function refreshDelegationForTaskChange(env, before, after) {
 }
 __name(refreshDelegationForTaskChange, "refreshDelegationForTaskChange");
 async function refreshChecklistMisSnapshot(env, periodRow) {
-  const week = misWeekForDate(periodRow?.due_date || periodRow?.period_key);
-  if (!week || week.isCurrent) return;
   const uid = String(periodRow.assigned_to || "");
   const name = String(periodRow.assigned_to_name || "").trim();
   if (!uid && !name) return;
+
+  // Refresh only an existing monthly snapshot; keep delegation/FMS values as saved.
+  const monthKey = String(periodRow?.due_date || periodRow?.period_key || '').slice(0, 7);
+  if (/^\d{4}-\d{2}$/.test(monthKey)) {
+    // The table is lazily initialized by the MIS endpoints; initialize safely before querying it here.
+    await ensureMisMonthlyTable(env);
+    let monthly = uid
+      ? await env.DB.prepare("SELECT * FROM mis_monthly WHERE month_key=? AND uid=? LIMIT 1").bind(monthKey, uid).first()
+      : null;
+    if (!monthly && name) {
+      // Name fallback is only for legacy snapshots without a UID, never another UID with the same display name.
+      monthly = await env.DB.prepare("SELECT * FROM mis_monthly WHERE month_key=? AND (uid IS NULL OR uid='') AND LOWER(name)=LOWER(?) LIMIT 1")
+        .bind(monthKey, name).first();
+    }
+    if (monthly) {
+      const monthStart = String(monthly.month_start || `${monthKey}-01`);
+      const monthEnd = String(monthly.month_end || '');
+      const monthlyRows = monthEnd ? await env.DB.prepare(`SELECT category,COUNT(*) AS planned,
+        SUM(CASE WHEN status IN ('Completed','Verified') THEN 1 ELSE 0 END) AS done,
+        SUM(CASE WHEN status IN ('Completed','Verified') AND COALESCE(is_on_time,1)=1 THEN 1 ELSE 0 END) AS onTime
+        FROM recurring_period_rows WHERE is_deleted=0 AND status NOT IN ('Deleted','Dead')
+          AND due_date>=? AND due_date<=? AND ((assigned_to=? AND ?!='') OR (COALESCE(assigned_to,'')='' AND TRIM(LOWER(assigned_to_name))=LOWER(?) AND ?!=''))
+        GROUP BY category`).bind(monthStart, monthEnd, uid, uid, name, name).all() : { results: [] };
+      const byCategory = new Map((monthlyRows.results || []).map(row => [String(row.category || '').toLowerCase(), {
+        planned: Number(row.planned || 0), done: Number(row.done || 0), onTime: Number(row.onTime || 0),
+      }]));
+      const savedChecklist = JSON.parse(monthly.checklist_json || '{"planned":0,"done":0,"onTime":0}');
+      const monthlyChecklist = { planned: 0, done: 0, onTime: 0 };
+      if (Array.isArray(savedChecklist.parameters)) {
+        monthlyChecklist.parameters = savedChecklist.parameters.map(param => {
+          const id = String(param.id || '').toLowerCase();
+          const bucket = id === 'daily' ? byCategory.get('daily')
+            : id === 'weekly' ? ['weekly', 'monthly'].reduce((sum, category) => {
+              const part = byCategory.get(category) || { planned: 0, done: 0, onTime: 0 };
+              for (const field of ['planned', 'done', 'onTime']) sum[field] += part[field];
+              return sum;
+            }, { planned: 0, done: 0, onTime: 0 })
+            : null;
+          if (!bucket) return param;
+          for (const field of ['planned', 'done', 'onTime']) monthlyChecklist[field] += bucket[field];
+          return { ...param, ...bucket, gapPercent: gapPercentCalc(bucket.done, bucket.planned) };
+        });
+      } else {
+        for (const category of ['daily', 'weekly', 'monthly']) {
+          const bucket = byCategory.get(category);
+          if (!bucket) continue;
+          for (const field of ['planned', 'done', 'onTime']) monthlyChecklist[field] += bucket[field];
+        }
+      }
+      if (monthlyChecklist.planned !== Number(savedChecklist.planned || 0)
+          || monthlyChecklist.done !== Number(savedChecklist.done || 0)
+          || monthlyChecklist.onTime !== Number(savedChecklist.onTime || 0)) {
+        monthlyChecklist.correctedAt = nowIso();
+        const delegation = JSON.parse(monthly.delegation_json || '{"planned":0,"done":0,"onTime":0}');
+        const fms = JSON.parse(monthly.fms_json || '{"planned":0,"done":0,"onTime":0}');
+        const planned = monthlyChecklist.planned + Number(delegation.planned || 0) + Number(fms.planned || 0);
+        const done = monthlyChecklist.done + Number(delegation.done || 0) + Number(fms.done || 0);
+        const onTime = monthlyChecklist.onTime + Number(delegation.onTime || 0) + Number(fms.onTime || 0);
+        const gap = gapPercentCalc(done, planned);
+        await env.DB.prepare(`UPDATE mis_monthly SET checklist_json=?,planned=?,done=?,on_time=?,gap_percent=?,gap_decimal=?,on_time_gap_percent=?,updated_at=? WHERE id=?`)
+          .bind(JSON.stringify(monthlyChecklist), planned, done, onTime, gap, gap == null ? null : gap / 100,
+            gapPercentCalc(onTime, done), nowIso(), monthly.id).run();
+      }
+    }
+  }
+
+  // Weekly snapshots are frozen once a week closes; current-week scores are computed live.
+  const week = misWeekForDate(periodRow?.due_date || periodRow?.period_key);
+  if (!week || week.isCurrent) return;
   const id = `${week.weekKey}_${normalizePersonName(name).replace(/\s+/g, "-") || "unknown"}`;
   const existing = await env.DB.prepare("SELECT * FROM mis_weekly WHERE week_start=? AND (uid=? OR id=?) LIMIT 1")
     .bind(week.weekStart, uid, id).first();
@@ -900,6 +968,29 @@ async function routeTasks(req, env, url) {
     try {
       const data = await body(req);
       let creator = data.creatorFallback || null;
+      let ideaLink = null;
+      if (data.ideaId != null) {
+        const ideaId = String(data.ideaId);
+        const personIndex = data.ideaPersonIndex;
+        if (!/^IDEA-\d+$/.test(ideaId) || !Number.isInteger(personIndex) || personIndex < 0) {
+          return json({ success: false, error: 'Invalid idea task reference' }, { status: 400 });
+        }
+        const idea = await env.DB.prepare('SELECT status, people_json FROM ideas WHERE id=?').bind(ideaId).first();
+        if (!idea || idea.status !== 'Open') return json({ success: false, error: 'Idea is unavailable' }, { status: 409 });
+        const people = JSON.parse(idea.people_json || '[]');
+        const person = people[personIndex];
+        if (!person || person.taskCreated) return json({ success: false, error: 'Idea person already has a task or is unavailable' }, { status: 409 });
+        await env.DB.prepare(`CREATE TABLE IF NOT EXISTS idea_task_links (idea_id TEXT NOT NULL, person_key TEXT NOT NULL, person_index INTEGER NOT NULL, task_id TEXT NOT NULL, PRIMARY KEY (idea_id, person_key))`).run();
+        await env.DB.prepare(`CREATE TRIGGER IF NOT EXISTS idea_task_link_current_person BEFORE INSERT ON idea_task_links BEGIN
+          SELECT CASE WHEN NOT EXISTS (
+            SELECT 1 FROM ideas WHERE id=NEW.idea_id AND status='Open'
+              AND COALESCE(json_extract(people_json, '$[' || NEW.person_index || '].uid'),
+                json_extract(people_json, '$[' || NEW.person_index || '].wa'), 'index:' || NEW.person_index)=NEW.person_key
+              AND COALESCE(json_extract(people_json, '$[' || NEW.person_index || '].taskCreated'), 0)=0
+          ) THEN RAISE(ABORT, 'Idea person changed or already has a task') END;
+        END`).run();
+        ideaLink = { ideaId, personIndex, personKey: person.uid || person.wa || `index:${personIndex}`, people, originalJson: idea.people_json };
+      }
       let assignee = data.assigneeFallback || null;
       let handoff = data.handoffFallback || null;
 
@@ -956,6 +1047,16 @@ async function routeTasks(req, env, url) {
            ON CONFLICT(assigned_to, department, status) DO UPDATE SET count = count + 1`
         ).bind(assigneeUid, assigneeDept, status),
       ];
+
+      if (ideaLink) {
+        ideaLink.people[ideaLink.personIndex] = { ...ideaLink.people[ideaLink.personIndex], taskCreated: true, linkedTaskId: taskId };
+        batchStmts.push(
+          env.DB.prepare('INSERT INTO idea_task_links (idea_id, person_key, person_index, task_id) VALUES (?, ?, ?, ?)')
+            .bind(ideaLink.ideaId, ideaLink.personKey, ideaLink.personIndex, taskId),
+          env.DB.prepare('UPDATE ideas SET people_json=?, updated_at=? WHERE id=? AND people_json=? AND status=\'Open\'')
+            .bind(JSON.stringify(ideaLink.people), now, ideaLink.ideaId, ideaLink.originalJson),
+        );
+      }
 
       if (data.incrementAssignedScore) {
         batchStmts.push(
@@ -1475,16 +1576,30 @@ async function routeRevisions(req, env, url) {
     const data = await body(req);
     if (!data.revisionId) return json({ success: false, error: "revisionId is required" }, { status: 400 });
     const decision = data.decision || "approved";
+    if (!['approved', 'rejected'].includes(decision)) return json({ success: false, error: "Invalid revision decision" }, { status: 400 });
     const now = nowIso();
     const revRow = await env.DB.prepare("SELECT * FROM revisions WHERE id = ?").bind(data.revisionId).first();
     if (!revRow) return json({ success: false, error: "Revision not found" }, { status: 404 });
+    if (data.taskId && String(data.taskId) !== String(revRow.task_id)) return json({ success: false, error: "Revision does not belong to this task" }, { status: 400 });
+    if (revRow.status !== 'pending') return json({ success: false, error: "Revision has already been decided" }, { status: 409 });
+
+    const task = revRow.task_id
+      ? await env.DB.prepare("SELECT handoff_uid FROM tasks_current WHERE task_id=?").bind(revRow.task_id).first()
+      : null;
+    if (!task) return json({ success: false, error: "Revision task not found" }, { status: 404 });
 
     const isDead = revRow.type === "dead";
-    if (isDead && data.actorRole !== "admin") {
-      return json({ success: false, error: "Only admin can approve or reject dead task requests" }, { status: 403 });
+    const isDueDate = revRow.type === "due_date";
+    if ((isDead || isDueDate) && data.actorRole !== "admin") {
+      return json({ success: false, error: isDead ? "Only admin can approve or reject dead task requests" : "Only admin can approve or reject due date requests" }, { status: 403 });
+    }
+    if (!isDead && !isDueDate && data.actorRole !== "admin" && String(task.handoff_uid || '') !== String(data.decidedBy || '')) {
+      return json({ success: false, error: "Only the task checker or an admin can decide this revision" }, { status: 403 });
     }
 
-    await env.DB.prepare("UPDATE revisions SET status = ?, decided_by = ?, decided_by_name = ?, decided_at = ? WHERE id = ?").bind(decision, data.decidedBy || null, data.decidedByName || null, now, data.revisionId).run();
+    const decisionResult = await env.DB.prepare("UPDATE revisions SET status = ?, decided_by = ?, decided_by_name = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .bind(decision, data.decidedBy || null, data.decidedByName || null, now, data.revisionId).run();
+    if (Number(decisionResult.meta?.changes || 0) === 0) return json({ success: false, error: "Revision has already been decided" }, { status: 409 });
 
     if (revRow.task_id) {
       if (isDead) {
@@ -3293,7 +3408,8 @@ async function routeRecurring(req, env, url) {
     const changedWeeks = new Map();
     for (const row of rows) if (changed.has(String(row.id))) {
       const week = misWeekForDate(row.due_date || row.period_key);
-      if (week && !week.isCurrent) changedWeeks.set(`${row.assigned_to || row.assigned_to_name}:${week.weekStart}`, row);
+      // Include the current week too: it has no frozen weekly snapshot, but may have a saved monthly snapshot.
+      if (week) changedWeeks.set(`${row.assigned_to || row.assigned_to_name}:${week.weekStart}`, row);
     }
     for (const row of changedWeeks.values()) await refreshChecklistMisSnapshot(env, row);
     return json({ success: true, data: {
@@ -3369,8 +3485,8 @@ var index_default = {
     if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
     const cached=getCachedRead(req,url);
     if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});
-    const response = await routeVoiceup(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
-    if(req.method!=='GET'&&response.ok){invalidateReadCache();await syncCachedTasksFromMutation(req,url,response);}
+    const response = await routeVoiceup(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || await routeIdeas(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
+    if(req.method!=='GET'&&response.ok){invalidateReadCache(url.pathname);await syncCachedTasksFromMutation(req,url,response);}
     await cacheRead(req,url,response);
     return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...corsHeaders(wrappedEnv) } });
   }

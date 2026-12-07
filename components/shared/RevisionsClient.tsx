@@ -206,7 +206,51 @@ export default function RevisionsClient({
       const data = await res.json();
       if (!data.success) throw new Error(data.error);
       toast.success(decision === 'approved' ? 'Request approved successfully' : 'Request rejected');
-      window.location.reload();
+
+      const previousRevision = Object.values(cache)
+        .flatMap(page => page.items)
+        .find((revision: any) => revision.id === revisionId);
+      const wasPending = previousRevision?.status === 'pending';
+      const updatedRevision = {
+        ...(previousRevision || {}),
+        ...(data.data || {}),
+        status: data.data?.status || decision,
+        decidedAt: data.data?.decidedAt || new Date().toISOString(),
+      };
+
+      // Update cached revision pages and their counts locally instead of reloading the entire portal.
+      setCache(previous => {
+        const next = { ...previous };
+        for (const [key, page] of Object.entries(previous)) {
+          const view = key.slice(0, key.indexOf('_'));
+          const containsRevision = page.items.some((revision: any) => revision.id === revisionId);
+          const shouldRemove = view === 'pending' && updatedRevision.status !== 'pending';
+          const totalDelta = wasPending && updatedRevision.status !== 'pending'
+            ? view === 'pending' ? -1 : view === 'resolved' ? 1 : 0
+            : 0;
+          if (!containsRevision && totalDelta === 0) continue;
+          const total = Math.max(0, page.pagination.total + totalDelta);
+          next[key] = {
+            items: shouldRemove
+              ? page.items.filter((revision: any) => revision.id !== revisionId)
+              : page.items.map((revision: any) => revision.id === revisionId ? updatedRevision : revision),
+            pagination: {
+              ...page.pagination,
+              total,
+              totalPages: Math.max(1, Math.ceil(total / Math.max(1, page.pagination.limit))),
+            },
+          };
+        }
+        return next;
+      });
+
+      if (wasPending && updatedRevision.status !== 'pending') {
+        setPendingCount(count => Math.max(0, count - 1));
+        setResolvedCount(count => count + 1);
+      }
+      if (data.task) {
+        setTaskMap(previous => ({ ...previous, [taskId]: data.task }));
+      }
     } catch (err: any) {
       toast.error(err.message ?? 'Failed');
     } finally {

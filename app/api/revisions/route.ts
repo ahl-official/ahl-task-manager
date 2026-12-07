@@ -227,14 +227,24 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const { revisionId, decision, taskId } = await req.json();
-
-    const task = await adminGetTask(taskId);
-    if (!task) return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });
-
-    if (!['approved','rejected'].includes(decision) || !revisionId) return NextResponse.json({success:false,error:'Valid revision ID and decision required'},{status:400});
+    if (!['approved','rejected'].includes(decision) || !revisionId || !taskId) {
+      return NextResponse.json({ success: false, error: 'Valid revision ID, task ID, and decision required' }, { status: 400 });
+    }
     if (!hasCloudflareApi()) throw new Error('Cloudflare is required for atomic revision decisions');
 
-    const revision=cfRevision(await cfApi('/revisions',{method:'PATCH',body:JSON.stringify({revisionId,taskId,decision,decidedBy:session.uid,decidedByName:session.name,actorRole:session.role})}))!;
+    // Resolve the revision by the supplied task before any mutation; never authorize against an unrelated task.
+    const revisions = await cfApi<any[]>(`/revisions?taskId=${encodeURIComponent(String(taskId))}&limit=5000`);
+    const revision = cfRevision(revisions.find(item => String(item.id) === String(revisionId)));
+    if (!revision) return NextResponse.json({ success: false, error: 'Revision not found for this task' }, { status: 404 });
+    if (String(revision.taskId) !== String(taskId)) {
+      return NextResponse.json({ success: false, error: 'Revision does not belong to this task' }, { status: 400 });
+    }
+    if (revision.status !== 'pending') {
+      return NextResponse.json({ success: false, error: 'This revision has already been decided' }, { status: 409 });
+    }
+
+    const task = await adminGetTask(revision.taskId);
+    if (!task) return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });
 
     const isDeadRequest = revision.type === 'dead' || task.status === 'Dead Requested';
     const isDueDateRequest = revision.type === 'due_date';
@@ -248,6 +258,12 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Only handoff or admin can decide revision' }, { status: 403 });
       }
     }
+
+    // The Worker also enforces ownership and pending status atomically before changing D1.
+    await cfApi('/revisions', {
+      method: 'PATCH',
+      body: JSON.stringify({ revisionId, taskId, decision, decidedBy: session.uid, decidedByName: session.name, actorRole: session.role }),
+    });
 
     const timestamp = new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',

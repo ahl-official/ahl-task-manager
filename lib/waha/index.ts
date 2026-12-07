@@ -25,6 +25,66 @@ function buildHeaders(): Record<string, string> {
   return headers;
 }
 
+/**
+ * Resolves a WhatsApp LID (e.g. "168951329857550@lid" or bare "168951329857550")
+ * to the underlying phone number's digits (e.g. "919967716945"), via WAHA's
+ * /lids/{lid} lookup. Returns null if unresolvable so callers can fall back.
+ */
+export async function resolveLidToPhone(lid: string, session: string = WAHA_SESSION): Promise<string | null> {
+  const bareLid = String(lid ?? '').replace('@lid', '').trim();
+  if (!WAHA_URL || !bareLid) return null;
+  try {
+    const res = await fetch(`${WAHA_URL}/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(bareLid)}`, {
+      method: 'GET',
+      headers: buildHeaders(),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null) as { pn?: string } | null;
+    if (!data?.pn) return null;
+    return String(data.pn).replace('@c.us', '').replace(/\D/g, '') || null;
+  } catch (err) {
+    console.warn('[WAHA] resolveLidToPhone failed:', (err as Error).message);
+    return null;
+  }
+}
+
+/** React to a message with an emoji (e.g. acknowledgement). Returns true on success. */
+export async function sendReaction(messageId: string, reaction: string, session: string = WAHA_SESSION): Promise<boolean> {
+  if (!WAHA_URL || !messageId) return false;
+  try {
+    const res = await fetch(`${WAHA_URL}/api/reaction`, {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({ messageId, reaction, session }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('[WAHA] sendReaction failed:', (err as Error).message);
+    return false;
+  }
+}
+
+/**
+ * Sends plain text to an arbitrary chatId (e.g. a group's "...@g.us" id) as-is —
+ * unlike sendWhatsApp(), this does NOT run the phone-number normalization,
+ * DISABLE_WHATSAPP, or Vinitt-suppression logic, since none of those apply to a
+ * group chat id. Used only for the Idea List's group-chat acknowledgements.
+ */
+export async function sendGroupText(chatId: string, text: string, session: string = WAHA_SESSION): Promise<boolean> {
+  if (!WAHA_URL || !chatId) return false;
+  try {
+    const res = await fetch(`${WAHA_URL}/api/sendText`, {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ session, chatId, text }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('[WAHA] sendGroupText failed:', (err as Error).message);
+    return false;
+  }
+}
+
 /** Digits only; ensures Indian country code 91 when missing (no double-prefix). */
 export function normalizeWa(raw: unknown): string {
   const digits = String(raw ?? '').replace(/\D/g, '');

@@ -1,9 +1,7 @@
 import { getSession } from '@/lib/utils/auth';
-import { adminGetTasksByAssignee, adminGetTaskCounts, serializeTask } from '@/lib/firebase/tasks';
 import TaskListClient from '@/components/shared/TaskListClient';
 import { Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { hydrateTasksWithUsers } from '@/lib/utils/taskHydration';
 import { getPreviousMisWeekPeriod } from '@/lib/mis/week';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { formatGapPercent } from '@/lib/mis/sheetFormula';
@@ -27,24 +25,7 @@ export default async function PortalPage() {
 
   const prevWeek = getPreviousMisWeekPeriod();
 
-  const [tasks, prevSnaps, taskCounts] = await Promise.all([
-    adminGetTasksByAssignee(session.uid, true, true),
-    adminGetMisWeeklySnapshots({ weekKey: prevWeek.weekKey }).catch(() => []),
-    adminGetTaskCounts(undefined, { scope: 'mine', uid: session.uid, excludeRecurring: true, fresh: true }),
-  ]);
-  const hydratedTasks = hydrateTasksWithUsers(tasks, [{
-    uid: session.uid,
-    name: session.name,
-    department: session.department,
-    waNumber: session.waNumber,
-  }]);
-
-  const serialized = hydratedTasks.map(serializeTask);
-
-  const pending    = hydratedTasks.filter(t => t.status === 'Pending Accept').length;
-  const inProgress = hydratedTasks.filter(t => t.status === 'In Progress').length;
-  const overdue    = hydratedTasks.filter(t => t.status === 'Overdue').length;
-  const completed  = hydratedTasks.filter(t => ['Completed', 'Verified'].includes(t.status)).length;
+  const prevSnaps = await adminGetMisWeeklySnapshots({ weekKey: prevWeek.weekKey }).catch(() => []);
 
   // MIS Score badge shows the last COMPLETED week only — the current week isn't
   // reconciled yet, so no current-week score is calculated or shown anywhere.
@@ -78,7 +59,7 @@ export default async function PortalPage() {
       </div>
 
       {/* Task list with interactive filter cards */}
-      <TaskListClient initialCounts={taskCounts} totalCount={taskCounts.total} tasks={serialized} role="user" currentUid={session.uid} currentUserName={session.name} />
+      <TaskListClient tasks={[]} role="user" currentUid={session.uid} currentUserName={session.name} />
     </div>
   );
 }

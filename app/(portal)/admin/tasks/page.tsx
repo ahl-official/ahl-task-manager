@@ -14,7 +14,7 @@ export default async function AdminTasksPage() {
     getSession(),
     adminGetAllTasks({ limit: 100, fresh }),
     adminGetTaskCounts(undefined, { fresh }),
-    adminGetAllUsers(),
+    adminGetAllUsers({ fresh: true }),
   ]);
 
   const hydratedTasks = hydrateTasksWithUsers(tasks, users);

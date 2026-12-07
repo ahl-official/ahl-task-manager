@@ -306,6 +306,13 @@ export default function ScoresClient({
   }, []);
 
   useEffect(() => {
+    const handleTaskScoreUpdate = () => {
+      // Completion updates its saved D1 snapshot; reload that value without recalculating MIS.
+      weeklyReports.clear();
+      forceMisRefresh.current = false;
+      setPdfByKey({});
+      setMisRefreshVersion(version => version + 1);
+    };
     const handleGlobalRefresh = (e: any) => {
       const scope = e?.detail?.scope;
       if (!scope || scope === 'scores' || scope === 'all') {
@@ -315,8 +322,10 @@ export default function ScoresClient({
         setMisRefreshVersion(version => version + 1);
       }
     };
+    window.addEventListener('task-score-updated', handleTaskScoreUpdate);
     window.addEventListener('app-global-refresh', handleGlobalRefresh);
     return () => {
+      window.removeEventListener('task-score-updated', handleTaskScoreUpdate);
       window.removeEventListener('app-global-refresh', handleGlobalRefresh);
     };
   }, []);
@@ -800,6 +809,7 @@ export default function ScoresClient({
           </button>
         </div>
 
+        <div className="flex min-h-10 min-w-[560px] flex-1 flex-wrap items-center gap-2 transition-all duration-200">
         {periodMode === 'weekly' ? (
           <>
             <button
@@ -814,7 +824,7 @@ export default function ScoresClient({
             <select
               value={selectedWeekMeta.weekStart}
               onChange={e => onSelectWeekStart(e.target.value)}
-              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-[220px] flex-1 rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS week"
             >
               {weekOptions.map(w => (
@@ -824,7 +834,7 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
+            <div className="flex min-w-[190px] flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
               <Calendar size={16} className="shrink-0 text-gray-400" />
               <input
                 type="date"
@@ -846,7 +856,7 @@ export default function ScoresClient({
               <ChevronRight size={18} />
             </button>
 
-            <span className="hidden whitespace-nowrap text-xs text-gray-500 sm:inline font-medium">
+            <span className="min-w-[145px] whitespace-nowrap text-xs font-medium text-gray-500">
               {selectedWeekMeta.weekKey} · {isCurrentWeek ? 'current' : 'completed'}
             </span>
           </>
@@ -855,7 +865,7 @@ export default function ScoresClient({
             <select
               value={monthNum}
               onChange={e => setMonthNum(Number(e.target.value))}
-              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-[135px] flex-1 rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS month"
             >
               {MONTHS.map((name, index) => (
@@ -866,7 +876,7 @@ export default function ScoresClient({
             <select
               value={monthYear}
               onChange={e => setMonthYear(Number(e.target.value))}
-              className="rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-[110px] rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS year"
             >
               {Array.from({ length: currentYear - 2024 + 1 }, (_, index) => currentYear - index).map(value => (
@@ -874,11 +884,12 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <span className="hidden whitespace-nowrap text-xs text-gray-500 sm:inline font-medium">
+            <span className="min-w-[210px] whitespace-nowrap text-xs font-medium text-gray-500">
               {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
             </span>
           </>
         )}
+        </div>
 
         {misLoading && (
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 animate-pulse">
@@ -1490,7 +1501,9 @@ function MisDashboard({
   const overall = report?.rollups[0];
   const onTimeRow = report?.rollups[1];
   const sectionRollups = report?.rollups.slice(2) ?? [];
-  const misScoreText = report?.gapLabel && report.gapLabel !== '—' ? report.gapLabel : '';
+  const misScoreText = report?.onTimeGapPercent != null
+    ? formatGapDisplay(report.onTimeGapPercent)
+    : (report?.gapLabel && report.gapLabel !== '—' ? report.gapLabel : '');
   const parameters = report?.parameters ?? [];
 
   async function downloadMasterPdf() {
@@ -1537,7 +1550,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month Start Date' : 'Week Start Date'}</td>
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month End Date' : 'Week End Date'}</td>
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month' : 'Week No'}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center" colSpan={2}>MIS Score</td>
+                  <td className="border border-gray-200 px-3 py-3 text-center" colSpan={2}>Work Done On Time</td>
                 </tr>
                 <tr>
                   <td className="border border-gray-200 px-3 py-3" colSpan={3} />

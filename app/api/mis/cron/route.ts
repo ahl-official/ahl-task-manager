@@ -6,7 +6,7 @@ import {
   generateAndSendReports,
 } from '@/lib/mis/appsScript';
 import { generateAndSendMonthlyMisReports } from '@/lib/mis/monthlyReport';
-import { archiveMisGaps, saveMisWeeklySnapshots, generateAndSendWeeklyMisPdfReports } from '@/lib/mis/weeklySnapshot';
+import { archiveMisGaps, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 
 function authorized(req: NextRequest) {
   const headerSecret = req.headers.get('x-cron-secret');
@@ -119,23 +119,14 @@ async function runAction(action: string, body: Record<string, unknown> = {}) {
     });
   }
 
-  // App-computed weekly snapshots → Cloudflare mis_weekly + Weekly PDF delivery
+  // App-computed weekly snapshots → Cloudflare mis_weekly
   // Sources: Checklist Masters + Delegation (Cloudflare One Time) + FMS sheet tabs
   if (action === 'weekly') {
-    const saveSummary = await saveMisWeeklySnapshots({
+    return saveMisWeeklySnapshots({
       weekStart: typeof body.weekStart === 'string' ? body.weekStart : undefined,
       weekEnd: typeof body.weekEnd === 'string' ? body.weekEnd : undefined,
       onlyName: typeof body.onlyName === 'string' ? body.onlyName : undefined,
     });
-
-    const sendSummary = await generateAndSendWeeklyMisPdfReports({
-      weekStart: typeof body.weekStart === 'string' ? body.weekStart : undefined,
-      weekEnd: typeof body.weekEnd === 'string' ? body.weekEnd : undefined,
-      onlyName: typeof body.onlyName === 'string' ? body.onlyName : undefined,
-      dryRun: Boolean(body.dryRun),
-    });
-
-    return { ...saveSummary, pdfReports: sendSummary };
   }
 
   // Repair a saved weekly score after a historical task correction, without

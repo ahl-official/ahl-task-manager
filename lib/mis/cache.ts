@@ -25,7 +25,7 @@ export function misCacheGetLastKnown<T>(key: string): T | null {
   return (row.lastKnownValue ?? row.value) as T | null;
 }
 
-export function misCacheSet<T>(key: string, value: T, ttlMs = 60 * 60 * 1000) {
+export function misCacheSet<T>(key: string, value: T, ttlMs = 60 * 1000) {
   store.set(key, { value, expiresAt: Date.now() + ttlMs, lastKnownValue: value });
 }
 

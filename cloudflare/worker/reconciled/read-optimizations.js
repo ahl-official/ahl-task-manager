@@ -3,10 +3,12 @@ import { pendingVerification } from './pending-verification.js';
 const cache = new Map();
 const periodCache = new Map();
 const TTL = 300_000;
-export function invalidateReadCache() {
+export function invalidateReadCache(pathname = '') {
   periodCache.clear();
+  const clearUsers = pathname.startsWith('/users') || pathname.startsWith('/departments');
   for (const key of cache.keys()) {
-    if (['/tasks/counts','/mis/weekly','/mis/weekly/latest','/mis/reconciled','/mis/delegation-counts','/recurring/mis-counts','/recurring/task-dates'].includes(new URL(key).pathname)) cache.delete(key);
+    const p = new URL(key).pathname;
+    if (['/tasks/counts','/mis/weekly','/mis/weekly/latest','/mis/reconciled','/mis/delegation-counts','/recurring/mis-counts','/recurring/task-dates'].includes(p) || (clearUsers && ['/users','/departments'].includes(p))) cache.delete(key);
   }
 }
 
@@ -202,6 +204,112 @@ export async function adjustTaskCount(env, oldTask, newTask) {
 
 export async function routeReadOptimizations(req,env,url,mapTask=row=>row){
   if (req.method === 'GET' && url.pathname === '/tasks/verification-pending') return pendingVerification(env, url, mapTask);
+  if (req.method === 'GET' && url.pathname === '/tasks/member-page') {
+    const uid = url.searchParams.get('uid') || '';
+    const name = url.searchParams.get('name') || '';
+    if (!uid || uid.length > 200 || !name.trim() || name.length > 200) throw new Error('Invalid member task scope');
+
+    const readCursor = key => {
+      const raw = url.searchParams.get(key);
+      if (!raw) return null;
+      let value;
+      try { value = JSON.parse(raw); } catch { throw new Error(`Invalid ${key}`); }
+      if (typeof value?.createdAt !== 'string' || typeof value?.id !== 'string'
+        || value.createdAt.length > 100 || value.id.length > 200) throw new Error(`Invalid ${key}`);
+      return value;
+    };
+    const taskDone = url.searchParams.get('taskCursor') === 'done';
+    const recurringDone = url.searchParams.get('recurringCursor') === 'done';
+    const taskCursor = taskDone ? null : readCursor('taskCursor');
+    const recurringCursor = recurringDone ? null : readCursor('recurringCursor');
+    const pageSize = 100;
+
+    const taskClauses = [
+      'assigned_to=?',
+      "status!='Deleted'",
+      "LOWER(TRIM(COALESCE(category,''))) NOT IN ('daily','weekly','monthly','daily task','weekly task','monthly task')",
+    ];
+    const taskBinds = [uid];
+    if (taskCursor) {
+      taskClauses.push("(COALESCE(created_at,''),task_id)<(?,?)");
+      taskBinds.push(taskCursor.createdAt, taskCursor.id);
+    }
+    const taskResult = taskDone ? { results: [] } : await env.DB.prepare(`SELECT * FROM tasks_current INDEXED BY idx_tasks_member_all_page
+      WHERE ${taskClauses.join(' AND ')} ORDER BY COALESCE(created_at,'' ) DESC,task_id DESC LIMIT ?`)
+      .bind(...taskBinds, pageSize + 1).all();
+    const taskRows = taskResult.results || [];
+    const taskItems = taskRows.slice(0, pageSize);
+    const lastTask = taskItems[taskItems.length - 1];
+
+    const recurringResult = recurringDone ? { results: [] } : await env.DB.prepare(`WITH uid_rows AS (
+        SELECT * FROM recurring_templates INDEXED BY idx_recurring_member_page
+        WHERE is_active=1 AND assigned_to=? ${recurringCursor ? "AND (COALESCE(created_at,''),id)<(?,?)" : ''}
+        ORDER BY COALESCE(created_at,'') DESC,id DESC LIMIT ?
+      ), legacy_name_rows AS (
+        SELECT * FROM recurring_templates INDEXED BY idx_recurring_member_name_page
+        WHERE is_active=1 AND COALESCE(assigned_to,'')='' AND LOWER(TRIM(assigned_to_name))=LOWER(TRIM(?))
+          ${recurringCursor ? "AND (COALESCE(created_at,''),id)<(?,?)" : ''}
+        ORDER BY COALESCE(created_at,'') DESC,id DESC LIMIT ?
+      )
+      SELECT * FROM (SELECT * FROM uid_rows UNION ALL SELECT * FROM legacy_name_rows)
+      ORDER BY COALESCE(created_at,'') DESC,id DESC LIMIT ?`)
+      .bind(
+        uid,
+        ...(recurringCursor ? [recurringCursor.createdAt, recurringCursor.id] : []),
+        pageSize + 1,
+        name,
+        ...(recurringCursor ? [recurringCursor.createdAt, recurringCursor.id] : []),
+        pageSize + 1,
+        pageSize + 1,
+      ).all();
+    const recurringRows = recurringResult.results || [];
+    const recurringItems = recurringRows.slice(0, pageSize).map(row => mapTask({
+      task_id: row.id,
+      description: row.description || row.title,
+      assigned_to: uid,
+      assigned_to_name: row.assigned_to_name || name,
+      assigned_to_wa: '',
+      created_by: 'system',
+      created_by_name: 'Recurring System',
+      handoff_uid: '',
+      handoff_name: '',
+      handoff_wa: '',
+      category: row.category,
+      priority: row.priority || 'Medium',
+      status: 'In Progress',
+      department: row.department || '',
+      start_date: null,
+      end_date: null,
+      delayed_date: null,
+      delay_reason: null,
+      revision_status: 'none',
+      notes: null,
+      accepted_at: null,
+      completed_at: null,
+      verified_at: null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      day_key: null,
+      week_key: null,
+      week_start: null,
+      week_end: null,
+      month_key: null,
+    }));
+    const lastRecurring = recurringRows[Math.min(pageSize, recurringRows.length) - 1];
+
+    return json({
+      tasks: {
+        items: taskItems.map(mapTask),
+        hasMore: taskRows.length > pageSize,
+        nextCursor: taskRows.length > pageSize && lastTask ? JSON.stringify({ createdAt: lastTask.created_at || '', id: lastTask.task_id }) : 'done',
+      },
+      recurring: {
+        items: recurringItems,
+        hasMore: recurringRows.length > pageSize,
+        nextCursor: recurringRows.length > pageSize && lastRecurring ? JSON.stringify({ createdAt: lastRecurring.created_at || '', id: lastRecurring.id }) : 'done',
+      },
+    });
+  }
   if (url.pathname === '/recurring/task-dates' && req.method === 'GET') {
     const ids = [...new Set((url.searchParams.get('ids') || '').split(',').filter(Boolean))];
     if (!ids.length || ids.length > 100 || ids.some(id => !/^T-[a-z0-9-]+$/i.test(id))) throw new Error('Invalid recurring task IDs');
@@ -261,7 +369,10 @@ export async function routeReadOptimizations(req,env,url,mapTask=row=>row){
       clauses.push('end_date>=? AND end_date<?');
       binds.push(mode==='due'?day:shift(-2),mode==='due'?shift(1):day);
     }
-    if(mode==='high')clauses.push("(LOWER(priority) IN ('high','urgent') OR priority LIKE '%🔴%' OR LOWER(priority) LIKE '%red%')");
+    if(mode==='high'){
+      clauses.push("(LOWER(priority) IN ('high','urgent') OR priority LIKE '%🔴%' OR LOWER(priority) LIKE '%red%')");
+      clauses.push("end_date IS NOT NULL AND TRIM(end_date)!=''");
+    }
     const where=clauses.join(' AND ');
     const sql=mode==='priority'
       ? `WITH ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY assigned_to ORDER BY CASE WHEN status='Overdue' THEN 0 ELSE 1 END,CASE WHEN LOWER(priority)='high' THEN 0 WHEN LOWER(priority)='medium' THEN 1 ELSE 2 END,CASE WHEN end_date IS NULL THEN 1 ELSE 0 END,end_date,created_at) AS rank_in_user FROM tasks_current WHERE ${where}) SELECT * FROM ranked WHERE rank_in_user<=5 AND task_id>? ORDER BY task_id LIMIT 100`

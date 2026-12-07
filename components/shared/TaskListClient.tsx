@@ -126,13 +126,19 @@ export default function TaskListClient({
   const [priorityFilter, setPriority] = useState('all');
   const [departmentFilter, setDepartment] = useState('all');
   const [userFilter, setUserFilter] = useState('all');
-  const [categoryFilter, setCategory] = useState(role === 'user' ? 'One Time' : 'all');
+  const [categoryFilter, setCategory] = useState('all');
   const [sortMode, setSortMode] = useState<'recommended' | 'newest'>(role === 'user' ? 'newest' : 'recommended');
   const [selectedTask, setSelected] = useState<TaskSerialized | null>(null);
   const [weekOnly, setWeekOnly] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isSearchingServer, setIsSearchingServer] = useState(false);
   const [isFetchingFilter, setIsFetchingFilter] = useState(false);
+  const [memberPageLoaded, setMemberPageLoaded] = useState(role !== 'user');
+  const [memberPageFirstLoaded, setMemberPageFirstLoaded] = useState(role !== 'user');
+  const [memberPageLoading, setMemberPageLoading] = useState(false);
+  const [memberPageError, setMemberPageError] = useState(false);
+  const [memberPageRefresh, setMemberPageRefresh] = useState(0);
+  const memberLoadedScope = useRef('');
   const recurringDefinitionView = headerTitle === 'All Tasks';
   // Reset only local filter state; reuse loaded tasks rather than making a fresh database request.
   function resetAllTaskFilters() {
@@ -153,6 +159,75 @@ export default function TaskListClient({
     setMounted(true);
   }, []);
 
+  // Load every page for the current member or selected admin user without a total-row cap.
+  useEffect(() => {
+    const targetUid = role === 'user' ? currentUid : role === 'admin' ? userFilter : '';
+    const shouldLoad = role === 'user' || (role === 'admin' && userFilter !== 'all');
+    if (role === 'admin' && userFilter === 'all') {
+      setTaskItems(tasks);
+      setMemberPageLoaded(true);
+      setMemberPageFirstLoaded(true);
+      setMemberPageLoading(false);
+      return;
+    }
+    if (!shouldLoad || !targetUid) return;
+    const controller = new AbortController();
+    setMemberPageLoaded(false);
+    setMemberPageFirstLoaded(false);
+    setMemberPageLoading(true);
+    setMemberPageError(false);
+    setTaskItems([]);
+
+    (async () => {
+      try {
+        let taskCursor: string | null = null;
+        let recurringCursor: string | null = null;
+        let taskHasMore = true;
+        let recurringHasMore = true;
+        let loaded: TaskSerialized[] = [];
+
+        while (taskHasMore || recurringHasMore) {
+          const params = new URLSearchParams({ memberAllTasks: 'true' });
+          if (role === 'admin') params.set('userUid', targetUid);
+          if (taskCursor) params.set('taskCursor', taskCursor);
+          if (recurringCursor) params.set('recurringCursor', recurringCursor);
+          const response = await fetch('/api/tasks?' + params.toString(), { cache: 'no-store', signal: controller.signal });
+          const json = await response.json();
+          if (!response.ok || !json.success || !Array.isArray(json.data)) throw new Error(json.error || 'Task page could not be loaded');
+
+          const byId = new Map(loaded.map(task => [task.taskId, task]));
+          for (const task of json.data as TaskSerialized[]) byId.set(task.taskId, task);
+          loaded = Array.from(byId.values());
+          setTaskItems(loaded);
+          setMemberPageFirstLoaded(true);
+
+          const nextTaskCursor = json.pagination?.taskCursor || null;
+          const nextRecurringCursor = json.pagination?.recurringCursor || null;
+          taskHasMore = Boolean(json.pagination?.taskHasMore);
+          recurringHasMore = Boolean(json.pagination?.recurringHasMore);
+          if ((taskHasMore && nextTaskCursor === taskCursor) || (recurringHasMore && nextRecurringCursor === recurringCursor)) {
+            throw new Error('Task pagination did not advance');
+          }
+          taskCursor = nextTaskCursor;
+          recurringCursor = nextRecurringCursor;
+        }
+        if (!controller.signal.aborted) {
+          memberLoadedScope.current = targetUid;
+          setMemberPageLoaded(true);
+          setMemberPageFirstLoaded(true);
+        }
+      } catch (error: any) {
+        if (error.name !== 'AbortError') {
+          console.error('Could not load the full task list', error);
+          setMemberPageError(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) setMemberPageLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [role, userFilter, currentUid, tasks, memberPageRefresh]);
+
   useEffect(() => {
     const pending = takePendingCreatedTask(currentUid);
     setTaskItems(mergeTasksWithPending(tasks, pending));
@@ -164,25 +239,31 @@ export default function TaskListClient({
       if (!scope || scope === 'tasks' || scope === 'all') {
         countsCache.current = {};
         fetchedFilterKeys.current.clear();
+        if (role === 'user' || (role === 'admin' && userFilter !== 'all')) {
+          memberLoadedScope.current = '';
+          setMemberPageLoaded(false);
+          setMemberPageFirstLoaded(false);
+          setMemberPageRefresh(value => value + 1);
+        }
       }
     };
     window.addEventListener('app-global-refresh', handleGlobalRefresh);
     return () => window.removeEventListener('app-global-refresh', handleGlobalRefresh);
-  }, []);
+  }, [role, userFilter]);
 
   // Search locally first; query the server only when the user types a search query >= 3 characters.
   useEffect(() => {
     const q = search.trim().toLowerCase();
     if (!q || q.length < 3) return;
+    if (role === 'user' || (role === 'admin' && userFilter !== 'all')) return;
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setIsSearchingServer(true);
       try {
         const params = new URLSearchParams({ search: q, limit: '100', filter: 'true', scope: mineOnly ? 'mine' : 'all' });
-        if (recurringDefinitionView || (role === 'user' && RECURRING_CATEGORIES.has(categoryFilter))) params.set('recurringSummary', 'true');
-        for (const [key, value] of [['department', departmentFilter], ['status', statusFilter], ['assignedTo', userFilter], ['category', categoryFilter], ['priority', priorityFilter]]) if (value !== 'all' && !(role === 'user' && key === 'category' && value === 'One Time')) params.set(key, value);
-        if (role === 'user' && categoryFilter === 'One Time') params.set('excludeRecurring', 'true');
+        if (recurringDefinitionView) params.set('recurringSummary', 'true');
+        for (const [key, value] of [['department', departmentFilter], ['status', statusFilter], ['assignedTo', userFilter], ['category', categoryFilter], ['priority', priorityFilter]]) if (value !== 'all') params.set(key, value);
         const response = await fetch('/api/tasks?' + params, { signal: controller.signal });
         const json = await response.json();
         if (!controller.signal.aborted && json.success && Array.isArray(json.data)) setTaskItems(current => {
@@ -290,10 +371,12 @@ export default function TaskListClient({
   useEffect(() => {
     // If text search is active, the dedicated search debouncer handles it
     if (search.trim()) return;
+    // Member and selected-individual views already loaded every cursor page; status/category filters stay local.
+    if (role === 'user' || (role === 'admin' && userFilter !== 'all')) return;
 
-    const isFiltered = mineOnly || userFilter !== 'all' || statusFilter !== 'all' || departmentFilter !== 'all' || (categoryFilter !== 'all' && !(role === 'user' && categoryFilter === 'One Time')) || priorityFilter !== 'all';
+    const isFiltered = mineOnly || userFilter !== 'all' || statusFilter !== 'all' || departmentFilter !== 'all' || categoryFilter !== 'all' || priorityFilter !== 'all';
     if (!isFiltered) return;
-    const memberRecurring = role === 'user' && RECURRING_CATEGORIES.has(categoryFilter);
+    const memberRecurring = false;
 
     const filterKey = [
       mineOnly ? `mine:${currentUid}` : 'all',
@@ -320,14 +403,9 @@ export default function TaskListClient({
         if (userFilter !== 'all') params.set('assignedTo', userFilter);
         if (statusFilter !== 'all' && !memberRecurring) params.set('status', statusFilter);
         if (departmentFilter !== 'all') params.set('department', departmentFilter);
-        if (categoryFilter !== 'all' && !(role === 'user' && categoryFilter === 'One Time')) params.set('category', categoryFilter);
-        if (role === 'user' && categoryFilter === 'One Time') params.set('excludeRecurring', 'true');
-        if (role === 'user' && RECURRING_CATEGORIES.has(categoryFilter)) {
-          params.set('assignedTo', currentUid);
-          params.set('limit', '5000');
-        }
+        if (categoryFilter !== 'all') params.set('category', categoryFilter);
         if (priorityFilter !== 'all' && !memberRecurring) params.set('priority', priorityFilter);
-        if (recurringDefinitionView || (role === 'user' && RECURRING_CATEGORIES.has(categoryFilter))) params.set('recurringSummary', 'true');
+        if (recurringDefinitionView) params.set('recurringSummary', 'true');
 
         const response = await fetch('/api/tasks?' + params.toString(), { signal: controller.signal });
         const json = await response.json();
@@ -409,15 +487,29 @@ export default function TaskListClient({
       const matchDepartmentFilter = departmentFilter === 'all' || matchDepartment(t.department, departmentFilter);
       const matchUser = userFilter === 'all' || t.assignedTo === userFilter;
       const matchCategory = categoryFilter === 'all'
-        ? (role !== 'user' || Boolean(search.trim()) || !RECURRING_CATEGORIES.has(normalizeCategory(t.category)))
+        ? true
         : normalizeCategory(t.category) === normalizeCategory(categoryFilter);
       const createdDate = indiaDateKey(t.createdAt);
       const matchWeek = !weekOnly || (createdDate >= weekStart && createdDate <= today);
       return matchMine && matchSearch && matchStatus && matchPriority && matchDepartmentFilter && matchUser && matchCategory && matchWeek;
     });
 
+    const attentionRank = (task: TaskSerialized) => {
+      const recurring = RECURRING_CATEGORIES.has(normalizeCategory(task.category));
+      const dueKey = recurring ? task.recurringDueDate : task.endDate ? indiaDateKey(task.endDate) : null;
+      const status = recurring ? (task.recurringStatus || task.status) : task.status;
+      const open = ['Pending', 'Pending Accept', 'In Progress', 'Delay Requested', 'Overdue', 'Shifted (Pending)', 'Shifted (Pending Accept)', 'Shifted (In Progress)'].includes(status);
+      if (open && dueKey === today) return 0;
+      if (open && (status === 'Overdue' || Boolean(dueKey && dueKey < today))) return 1;
+      return 2;
+    };
+    const compareMemberAttention = (left: TaskSerialized, right: TaskSerialized) =>
+      role === 'user' && categoryFilter === 'all' ? attentionRank(left) - attentionRank(right) : 0;
+
     if (sortMode === 'recommended') {
       return [...rows].sort((left, right) => {
+        const attentionDiff = compareMemberAttention(left, right);
+        if (attentionDiff !== 0) return attentionDiff;
         const leftSchedule = scheduleMap.get(left.taskId);
         const rightSchedule = scheduleMap.get(right.taskId);
         if (leftSchedule && rightSchedule) {
@@ -433,11 +525,17 @@ export default function TaskListClient({
     }
 
     return [...rows].sort((left, right) => {
+      const attentionDiff = compareMemberAttention(left, right);
+      if (attentionDiff !== 0) return attentionDiff;
       const diff = parseTime(right.createdAt) - parseTime(left.createdAt);
       if (diff !== 0) return diff;
       return left.taskId.localeCompare(right.taskId);
     });
   }, [taskItems, mineOnly, currentUid, currentUserName, search, statusFilter, priorityFilter, departmentFilter, userFilter, categoryFilter, sortMode, scheduleMap, recurringDefinitionView, weekOnly, role]);
+
+  const fullScopedView = role === 'user' || (role === 'admin' && userFilter !== 'all');
+  const scopedDataReady = !fullScopedView || (memberPageLoaded && !memberPageLoading);
+  const visibleTasks = !fullScopedView || memberPageFirstLoaded ? filtered : [];
 
   const loadedCardCounts = useMemo(() => {
     const today = indiaTodayKey();
@@ -470,6 +568,24 @@ export default function TaskListClient({
     return { pending, inProgress, overdue, completed, total: rows.length };
   }, [taskItems, mineOnly, currentUid, currentUserName, departmentFilter, userFilter, categoryFilter, search, priorityFilter]);
 
+  const userBreakdown = useMemo(() => {
+    if (role !== 'user') return null;
+    const isAllPending = (s: string) => ['Pending', 'Pending Accept', 'In Progress', 'Delay Requested', 'Overdue',
+      'Shifted (Pending)', 'Shifted (Pending Accept)', 'Shifted (In Progress)'].includes(s);
+    let oneTimePending = 0;
+    let daily = 0;
+    let weekly = 0;
+    let monthly = 0;
+    for (const t of taskItems) {
+      const cat = normalizeCategory(t.category);
+      if (cat === 'Daily') daily += 1;
+      else if (cat === 'Weekly') weekly += 1;
+      else if (cat === 'Monthly') monthly += 1;
+      else if (isAllPending(t.status)) oneTimePending += 1;
+    }
+    return { total: taskItems.length, oneTimePending, daily, weekly, monthly };
+  }, [role, taskItems]);
+
   const [aggregateCards, setAggregateCards] = useState<Props['initialCounts']>(initialCounts);
 
   // Prime cache with initialCounts on mount
@@ -482,7 +598,7 @@ export default function TaskListClient({
 
   useEffect(() => {
     if (search.trim()) return;
-    if (role === 'user') return;
+    if (role === 'user' || (role === 'admin' && userFilter !== 'all')) return;
 
     const filterKey = [
       mineOnly ? 'mine' : 'all',
@@ -522,9 +638,9 @@ export default function TaskListClient({
   }, [mineOnly, departmentFilter, userFilter, categoryFilter, priorityFilter, search, initialCounts, role]);
 
   const isRecurringFilter = RECURRING_CATEGORIES.has(categoryFilter);
-  const cardCounts = (role === 'user' ? isRecurringFilter : (Boolean(search.trim()) || isRecurringFilter || userFilter !== 'all')) ? loadedCardCounts : {
+  const cardCounts = (role === 'user' || Boolean(search.trim()) || isRecurringFilter || userFilter !== 'all') ? loadedCardCounts : {
     pending: aggregateCards?.pending ?? loadedCardCounts.pending,
-    inProgress: aggregateCards ? aggregateCards.inProgress + (role === 'user' ? 0 : (aggregateCards.delayRequested || 0)) : loadedCardCounts.inProgress,
+    inProgress: aggregateCards ? aggregateCards.inProgress + (aggregateCards.delayRequested || 0) : loadedCardCounts.inProgress,
     overdue: aggregateCards?.overdue ?? loadedCardCounts.overdue,
     completed: aggregateCards ? aggregateCards.completed + (aggregateCards.verified || 0) : loadedCardCounts.completed,
     total: aggregateCards?.total ?? loadedCardCounts.total,
@@ -710,7 +826,9 @@ export default function TaskListClient({
             id: 'All Pending', label: 'All Pending',
             value: isRecurringFilter
               ? loadedCardCounts.pending + loadedCardCounts.inProgress + loadedCardCounts.overdue
-              : (aggregateCards?.pending ?? 0) + (aggregateCards?.inProgress ?? 0) + (aggregateCards?.overdue ?? 0),
+              : role === 'user'
+                ? loadedCardCounts.pending + loadedCardCounts.inProgress + loadedCardCounts.overdue
+                : (aggregateCards?.pending ?? 0) + (aggregateCards?.inProgress ?? 0) + (aggregateCards?.overdue ?? 0),
             activeBg: 'bg-amber-100/90 border-amber-400 ring-2 ring-amber-400/40 shadow-xs',
             defaultBg: 'bg-amber-50/80 border-amber-200/80 hover:bg-amber-100/50',
             textVal: 'text-amber-950', textLabel: 'text-amber-700',
@@ -763,12 +881,51 @@ export default function TaskListClient({
               )}
               title={`Filter tasks by ${item.label}`}
             >
-              <p className={cn('text-xl sm:text-2xl font-bold tracking-tight', item.textVal)}>{item.value}</p>
+              <p className={cn('text-xl sm:text-2xl font-bold tracking-tight', item.textVal)}>{fullScopedView && !scopedDataReady ? '…' : item.value}</p>
               <p className={cn('text-xs font-semibold mt-0.5', item.textLabel)}>{item.label}</p>
             </button>
           );
         })}
       </div>
+
+      {/* User Task Breakdown Pills */}
+      {role === 'user' && userBreakdown && (
+        <div className="mb-3.5 flex flex-wrap items-center gap-2 text-xs">
+          {[
+            { id: 'all', label: 'All Tasks', count: userBreakdown.total },
+            { id: 'One Time', label: 'One Time Pending', count: userBreakdown.oneTimePending },
+            { id: 'Daily', label: 'Daily', count: userBreakdown.daily },
+            { id: 'Weekly', label: 'Weekly', count: userBreakdown.weekly },
+            { id: 'Monthly', label: 'Monthly', count: userBreakdown.monthly },
+          ].map(pill => {
+            const active = categoryFilter === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => {
+                  setCategory(pill.id);
+                  setStatus(pill.id === 'One Time' ? 'All Pending' : 'all');
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-colors',
+                  active
+                    ? 'border-brand-500 bg-brand-50 text-brand-700'
+                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50',
+                )}
+              >
+                <span>{pill.label}</span>
+                <span className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none',
+                  active ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-700',
+                )}>
+                  {fullScopedView && !scopedDataReady ? '…' : pill.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Filters Bar */}
       <div className="surface-enter mb-3.5 flex flex-wrap items-center gap-2.5">
@@ -831,9 +988,9 @@ export default function TaskListClient({
           }}
           className="input py-1.5 sm:py-2 text-xs sm:text-sm w-auto h-9 sm:h-10"
         >
-          {(role === 'user' ? ['One Time', 'Daily', 'Weekly', 'Monthly'] : CATEGORY_OPTIONS).map(c => (
+          {(role === 'user' ? ['all', 'One Time', 'Daily', 'Weekly', 'Monthly'] : CATEGORY_OPTIONS).map(c => (
             <option key={c} value={c}>
-              {c === 'all' ? 'All Categories' : CATEGORY_LABELS[c as keyof typeof CATEGORY_LABELS]}
+              {c === 'all' ? (role === 'user' ? 'All Tasks' : 'All Categories') : CATEGORY_LABELS[c as keyof typeof CATEGORY_LABELS]}
             </option>
           ))}
         </select>
@@ -878,26 +1035,30 @@ export default function TaskListClient({
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 && (
+              {visibleTasks.length === 0 && (
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-sm text-gray-400">
-                    {(isFetchingFilter || isSearchingServer) ? (
+                    {(isFetchingFilter || isSearchingServer || memberPageLoading) ? (
                       <div className="flex items-center justify-center gap-2">
                         <Loader2 size={16} className="animate-spin text-brand-600" />
-                        <span>{isSearchingServer ? 'Searching tasks on server...' : 'Loading tasks from server...'}</span>
+                        <span>{isSearchingServer ? 'Searching tasks on server...' : memberPageLoading ? 'Loading your tasks...' : 'Loading tasks from server...'}</span>
                       </div>
+                    ) : memberPageError && fullScopedView ? (
+                      'Could not load the complete task list. Use retry below.'
                     ) : (
                       'No tasks found'
                     )}
                   </td>
                 </tr>
               )}
-              {filtered.map(task => {
+              {visibleTasks.map(task => {
                 const recurringDefinition = (recurringDefinitionView || role === 'user' || RECURRING_CATEGORIES.has(categoryFilter)) && RECURRING_CATEGORIES.has(normalizeCategory(task.category));
                 const due = getDueBadge(task.endDate, task.status);
                 const scheduled = scheduleMap.get(task.taskId);
                 const today = indiaTodayKey();
-                const isOverdue = task.status === 'Overdue' || (Boolean(task.endDate) && indiaDayOffset(today, indiaDateKey(task.endDate!)) < 0 && ['Pending Accept', 'In Progress', 'Delay Requested'].includes(task.status));
+                const isRecurringOverdue = recurringDefinition && Boolean(task.recurringDueDate && task.recurringDueDate < today)
+                  && ['Pending', 'In Progress', 'Shifted (Pending)', 'Shifted (In Progress)'].includes(task.recurringStatus || task.status);
+                const isOverdue = isRecurringOverdue || task.status === 'Overdue' || (Boolean(task.endDate) && indiaDayOffset(today, indiaDateKey(task.endDate!)) < 0 && ['Pending Accept', 'In Progress', 'Delay Requested'].includes(task.status));
                 const rowKey = `${task.taskId}-${task.dayKey || task.endDate || task.createdAt || ''}`;
                 return (
                   <tr
@@ -905,6 +1066,7 @@ export default function TaskListClient({
                     className={cn(
                       'cursor-pointer border-b border-gray-50 transition-all duration-150 hover:bg-gray-50',
                       task.status === 'Dead' && 'bg-red-50 hover:bg-red-100',
+                      role === 'user' && task.priority === 'High' && 'border-l-2 border-l-rose-300 bg-rose-50/40 hover:bg-rose-50/80',
                     )}
                     onClick={() => openTask(task)}
                   >
@@ -924,14 +1086,14 @@ export default function TaskListClient({
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         <span className={cn('w-2 h-2 rounded-full', PRIORITY_DOT[task.priority])} />
-                        <span className="text-gray-600 text-xs">{task.priority}</span>
+                        <span className={cn('text-xs', role === 'user' && task.priority === 'High' ? 'font-semibold text-rose-700' : 'text-gray-600')}>{task.priority}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       {recurringDefinition ? (task.recurringStatus ? (
-                        <span className={cn('badge', task.recurringStatus === 'Pending' ? 'bg-amber-100 text-amber-700'
+                        <span className={cn('badge', isOverdue ? STATUS_COLORS.Overdue : task.recurringStatus === 'Pending' ? 'bg-amber-100 text-amber-700'
                           : STATUS_COLORS[(task.recurringStatus === 'Verified' ? 'Completed' : task.recurringStatus) as TaskSerialized['status']] || 'bg-gray-100 text-gray-700')}>
-                          {task.recurringStatus === 'Verified' ? 'Completed' : task.recurringStatus}
+                          {isOverdue ? 'Overdue' : task.recurringStatus === 'Verified' ? 'Completed' : task.recurringStatus}
                         </span>
                       ) : <span className="text-gray-400">—</span>) : (() => {
                         const isRec = RECURRING_CATEGORIES.has(normalizeCategory(task.category));
@@ -992,6 +1154,18 @@ export default function TaskListClient({
           </table>
         </div>
       </div>
+
+      {((role === 'user' && categoryFilter === 'all') || (role === 'admin' && userFilter !== 'all')) && (
+        <div className="-mt-5 mb-8 flex flex-wrap items-center justify-center gap-3 text-xs text-gray-500">
+          {memberPageLoading ? (
+            <span className="inline-flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> Loading all matching tasks in small pages…</span>
+          ) : memberPageError ? (
+            <button type="button" className="btn-secondary" onClick={() => { memberLoadedScope.current = ''; setMemberPageLoaded(false); setMemberPageFirstLoaded(false); setMemberPageRefresh(value => value + 1); }}>Retry loading tasks</button>
+          ) : memberPageLoaded ? (
+            <span>All {role === 'user' ? 'your' : 'selected user’s'} tasks are loaded ({taskItems.length})</span>
+          ) : null}
+        </div>
+      )}
 
       {selectedTask && (
         <TaskModal

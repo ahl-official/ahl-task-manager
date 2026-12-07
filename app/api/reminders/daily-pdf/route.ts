@@ -65,9 +65,14 @@ export async function GET(req: NextRequest) {
       try {
         // Include ALL open (not marked done) pending tasks for the user
         const tasks = await adminGetReminderTasks('open', todayKey, user.uid);
-        const userPendingTasks = tasks.filter(
-          task => task.assignedTo === user.uid && isOpenOneTimeTask(task)
-        );
+        // Reminder reads are paged by task ID, which is not creation order.
+        // Number PDF rows only after sorting oldest to newest.
+        const userPendingTasks = tasks
+          .filter(task => task.assignedTo === user.uid && isOpenOneTimeTask(task))
+          .sort((a, b) => {
+            const byCreated = a.createdAt.toMillis() - b.createdAt.toMillis();
+            return byCreated || a.taskId.localeCompare(b.taskId);
+          });
 
         if (userPendingTasks.length === 0) {
           skipped.push(user.uid);

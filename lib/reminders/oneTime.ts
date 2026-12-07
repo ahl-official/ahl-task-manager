@@ -61,9 +61,9 @@ export function oneTimeDueOnDay(tasks: (Task | any)[], dayKey = indiaTodayKey())
   return tasks.filter(task => isOpenOneTimeTask(task) && taskEndDateKey(task) === dayKey);
 }
 
-/** Open High priority tasks across all categories and dates (Red Ball style). */
+/** Open High priority tasks with a due date (Red Ball style). */
 export function oneTimeHighPriority(tasks: (Task | any)[]) {
-  return tasks.filter(task => isOpenTask(task) && isHighPriorityTask(task));
+  return tasks.filter(task => isOpenTask(task) && isHighPriorityTask(task) && Boolean(taskEndDateKey(task)));
 }
 
 /** All open high priority tasks (alias for clarity). */
