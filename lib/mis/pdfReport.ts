@@ -582,7 +582,7 @@ export async function buildWeeklyMisPdfAsync(
     borderWidth: 1,
   });
 
-  const displayScore = score.onTimeGapPercent ?? score.gapPercent;
+  const displayScore = gapPercent(totalOnTime, totalPlanned) ?? score.onTimeGapPercent ?? score.gapPercent;
   const mainScoreStr = displayScore != null ? `${displayScore.toFixed(2)}%` : '0.00%';
   page.drawText(mainScoreStr, {
     x: rightBoxX + (mainScoreStr.length > 6 ? 12 : 24),

@@ -29,8 +29,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!isAdmin && !inMyDepartment) {
       return NextResponse.json({ success: false, error: 'Idea is outside your department' }, { status: 403 });
     }
-    if (action === 'edit' && !isAdmin && !isLeader) {
-      return NextResponse.json({ success: false, error: 'Only admin or leader can edit ideas' }, { status: 403 });
+    if (action === 'edit' && session.role === 'intern') {
+      return NextResponse.json({ success: false, error: 'Interns cannot edit ideas' }, { status: 403 });
     }
 
     if (action === 'request_dead') {

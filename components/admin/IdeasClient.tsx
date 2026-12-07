@@ -50,6 +50,8 @@ export default function IdeasClient({
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<(typeof TABS)[number]>('All');
   const [showSettings, setShowSettings] = useState(false);
+  const [selectedPeople, setSelectedPeople] = useState<Record<string, number[]>>({});
+  const [creatingIdeaId, setCreatingIdeaId] = useState<string | null>(null);
   const isIntern = role === 'intern';
 
   async function load() {
@@ -115,48 +117,63 @@ export default function IdeasClient({
     } catch (err: any) { toast.error(err.message || 'Failed to decide'); }
   }
 
-  async function handleCreateTask(idea: Idea, person: IdeaPerson, personIndex: number) {
-    const defaultName = person.name || '';
-    const pick = window.prompt(
-      `Create task for ${idea.id}.\nAssign to (type a name, blank = ${defaultName || 'pick one'}):`,
-      defaultName,
-    );
-    if (pick == null) return;
-    const matched = pick.trim()
-      ? users.find(u => u.name.toLowerCase() === pick.trim().toLowerCase())
-      : users.find(u => u.uid === person.uid);
-    if (!matched) { toast.error('No active user with that exact name'); return; }
+  function toggleSelectedPerson(ideaId: string, personIndex: number) {
+    setSelectedPeople(current => {
+      const selected = new Set(current[ideaId] || []);
+      if (selected.has(personIndex)) selected.delete(personIndex);
+      else selected.add(personIndex);
+      return { ...current, [ideaId]: Array.from(selected) };
+    });
+  }
 
+  async function handleCreateTasks(idea: Idea) {
+    const indices = (selectedPeople[idea.id] || []).filter(index => {
+      const person = idea.people[index];
+      return person && !person.taskCreated && person.uid && canCreateTaskFor(person);
+    });
+    if (indices.length === 0 || creatingIdeaId) return;
+    setCreatingIdeaId(idea.id);
+    const created: string[] = [];
+    const errors: string[] = [];
     try {
-      const createRes = await fetch('/api/tasks', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          description: idea.content,
-          assignedTo: matched.uid,
-          assignedToName: matched.name,
-          category: 'One Time',
-          priority: 'Medium',
-          notes: `From Idea List (${idea.id})`,
-          ideaId: idea.id,
-          ideaPersonIndex: personIndex,
-        }),
-      });
-      const created = await createRes.json();
-      if (!created.success) throw new Error(created.error);
-      const taskId = created.data.taskId;
-      toast.success(`Created ${taskId} for ${matched.name}`);
-      load();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to create task');
+      for (const index of indices) {
+        const person = idea.people[index];
+        try {
+          const createRes = await fetch('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              description: idea.content,
+              assignedTo: person.uid,
+              category: 'One Time',
+              priority: 'Medium',
+              notes: `From Idea List (${idea.id})`,
+              ideaId: idea.id,
+              ideaPersonIndex: index,
+            }),
+          });
+          const result = await createRes.json();
+          if (!createRes.ok || !result.success) throw new Error(result.error || 'Task creation failed');
+          created.push(`${person.name || person.wa}: ${result.data.taskId}`);
+        } catch (err: any) {
+          errors.push(`${person.name || person.wa}: ${err.message || 'Failed'}`);
+        }
+      }
+      if (created.length) toast.success(`Created ${created.length} task${created.length === 1 ? '' : 's'}: ${created.join(', ')}`);
+      if (errors.length) toast.error(`Could not create ${errors.length} task${errors.length === 1 ? '' : 's'}: ${errors.join(', ')}`);
+      setSelectedPeople(current => ({ ...current, [idea.id]: [] }));
+      await load();
+    } finally {
+      setCreatingIdeaId(null);
     }
   }
 
   const rows = useMemo(() => ideas, [ideas]);
 
   function canCreateTaskFor(person: IdeaPerson): boolean {
-    if (isAdmin) return true;
     if (isIntern) return false;
+    if (!person.uid || !users.some(user => user.uid === person.uid)) return false;
+    if (isAdmin) return true;
     return !!myDepartment && person.department === myDepartment;
   }
 
@@ -222,10 +239,28 @@ export default function IdeasClient({
                             {p.linkedTaskId && <div className="text-[11px] text-green-700">→ {p.linkedTaskId}</div>}
                           </div>
                           {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
-                            <button onClick={() => handleCreateTask(idea, p, idx)} className="text-green-700 hover:underline text-[11px] whitespace-nowrap">Create Task</button>
+                            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-green-700">
+                              <input
+                                type="checkbox"
+                                checked={(selectedPeople[idea.id] || []).includes(idx)}
+                                onChange={() => toggleSelectedPerson(idea.id, idx)}
+                                disabled={creatingIdeaId === idea.id}
+                              />
+                              Select
+                            </label>
                           )}
                         </div>
                       ))}
+                      {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCreateTasks(idea)}
+                          disabled={creatingIdeaId === idea.id}
+                          className="rounded-md bg-green-700 px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                        >
+                          {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
+                        </button>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className={cn('badge text-[10px]', STATUS_COLORS[idea.status])}>{idea.status}</span>

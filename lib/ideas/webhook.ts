@@ -24,18 +24,18 @@ async function getIdeaSettings(): Promise<IdeaSettings> {
   }
 }
 
-async function resolveMentionToPhone(raw: string): Promise<string | null> {
+async function resolveMentionToPhone(raw: string, waSession?: string): Promise<string | null> {
   const id = String(raw || '').trim();
   if (!id) return null;
-  if (id.endsWith('@lid')) return resolveLidToPhone(id);
+  if (id.endsWith('@lid')) return resolveLidToPhone(id, waSession);
   const digits = id.replace('@c.us', '').replace('@s.whatsapp.net', '').replace(/\D/g, '');
   return digits || null;
 }
 
 /** One tagged phone number → one idea "person" entry. Unknown/deactivated stays
  * Unassigned with the number shown — never guessed from a display name. */
-async function resolvePerson(mentionId: string): Promise<IdeaPerson | null> {
-  const phone = await resolveMentionToPhone(mentionId);
+async function resolvePerson(mentionId: string, waSession?: string): Promise<IdeaPerson | null> {
+  const phone = await resolveMentionToPhone(mentionId, waSession);
   if (!phone) return null;
   const user = await adminGetUserByWa(phone);
   if (user && user.isActive !== false) {
@@ -49,7 +49,6 @@ const IDEA_COMMAND = /(?:^|\s)\/idea(?:\s|$)/i;
 export async function handleIdeaGroupMessage(params: { groupId: string; message: any; waSession?: string }): Promise<void> {
   const { groupId, message } = params;
   if (!hasCloudflareApi()) return;
-  if (message?.fromMe === true) return;
 
   const settings = await getIdeaSettings();
   if (!settings.enabled) return;
@@ -79,9 +78,11 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
     return;
   }
 
+  const effectiveSession = settings.wahaSession || params.waSession;
+
   // Sender (actual author within the group, not the group's own id)
   const rawAuthor = String(message.author ?? message.participant ?? message._data?.author ?? '').trim();
-  const createdByPhone = await resolveMentionToPhone(rawAuthor);
+  const createdByPhone = await resolveMentionToPhone(rawAuthor, effectiveSession);
   const createdByUser = createdByPhone ? await adminGetUserByWa(createdByPhone) : null;
 
   // Every @mention becomes its own person on the idea — each sees it in their own
@@ -95,7 +96,7 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
   const people: IdeaPerson[] = [];
   const seenWa = new Set<string>();
   for (const mentionId of mentionedIds) {
-    const person = await resolvePerson(String(mentionId));
+    const person = await resolvePerson(String(mentionId), effectiveSession);
     if (!person) continue;
     if (person.wa && seenWa.has(person.wa)) continue;
     if (person.wa) seenWa.add(person.wa);

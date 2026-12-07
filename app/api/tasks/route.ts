@@ -219,9 +219,9 @@ export async function POST(req: NextRequest) {
       if (!hasCloudflareApi() || isAutomation || session.role === 'intern' || body.category !== 'One Time' || !Number.isInteger(body.ideaPersonIndex) || body.ideaPersonIndex < 0) {
         return NextResponse.json({ success: false, error: 'Invalid idea task request' }, { status: 403 });
       }
-      const idea = await cfApi<{ status: string; people: { department: string; taskCreated: boolean }[] }>(`/ideas/${encodeURIComponent(String(body.ideaId))}`);
+      const idea = await cfApi<{ status: string; people: { uid: string | null; department: string; taskCreated: boolean }[] }>(`/ideas/${encodeURIComponent(String(body.ideaId))}`);
       const person = idea.people[body.ideaPersonIndex];
-      if (!person || person.taskCreated || idea.status !== 'Open' || (session.role !== 'admin' && person.department !== session.department)) {
+      if (!person || !person.uid || person.uid !== body.assignedTo || person.taskCreated || idea.status !== 'Open' || (session.role !== 'admin' && person.department !== session.department)) {
         return NextResponse.json({ success: false, error: 'Idea person is unavailable for task creation' }, { status: 409 });
       }
     }

@@ -1501,9 +1501,10 @@ function MisDashboard({
   const overall = report?.rollups[0];
   const onTimeRow = report?.rollups[1];
   const sectionRollups = report?.rollups.slice(2) ?? [];
-  const misScoreText = report?.onTimeGapPercent != null
-    ? formatGapDisplay(report.onTimeGapPercent)
-    : (report?.gapLabel && report.gapLabel !== '—' ? report.gapLabel : '');
+  const overallOnTimeScore = overall && overall.planned > 0
+    ? Math.round(((overall.onTime / overall.planned) * 100 - 100) * 100) / 100
+    : (report?.onTimeGapPercent ?? report?.gapPercent ?? null);
+  const misScoreText = overallOnTimeScore !== null ? formatGapDisplay(overallOnTimeScore) : '';
   const parameters = report?.parameters ?? [];
 
   async function downloadMasterPdf() {

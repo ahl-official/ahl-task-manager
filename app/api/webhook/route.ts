@@ -36,19 +36,22 @@ export async function POST(req: NextRequest) {
 
     const message = payload.payload ?? payload.message ?? payload;
 
-    // Ignore outgoing messages
-    if (message.fromMe === true) {
-      return NextResponse.json({ ok: true });
-    }
-
     // Group messages (e.g. "/idea" capture) are handled entirely separately from the
     // 1-to-1 command router below — a group's own id is never a user's WA number.
     const chatId: string = String(message.from ?? message.sender?.id ?? message._data?.from ?? '').trim();
+    if (chatId.endsWith('@newsletter') || chatId === 'status@broadcast') {
+      return NextResponse.json({ ok: true });
+    }
     if (chatId.endsWith('@g.us')) {
       const waSession = String(payload.session ?? '').trim() || undefined;
       await handleIdeaGroupMessage({ groupId: chatId, message, waSession }).catch(err => {
         console.error('[webhook] Idea group handling failed:', err);
       });
+      return NextResponse.json({ ok: true });
+    }
+
+    // Ignore outgoing direct messages; group /idea commands may come from the connected number.
+    if (message.fromMe === true) {
       return NextResponse.json({ ok: true });
     }
 
@@ -67,6 +70,11 @@ export async function POST(req: NextRequest) {
       from = (await resolveLidToPhone(rawSenderId)) || '';
     } else {
       from = rawSenderId.replace('@c.us', '').replace('@s.whatsapp.net', '');
+    }
+
+    // Skip if @lid could not be resolved to a valid phone number
+    if (!from) {
+      return NextResponse.json({ ok: true });
     }
 
     const text: string = (
