@@ -444,6 +444,12 @@ export default function ScoresClient({
       onTimeCount: onTime,
       lateCount: Math.max(0, done - onTime),
       monthlyScore,
+      helpDeskOverdueCount: isCurrentWeek ? (existing?.helpDeskOverdueCount ?? 0) : 0,
+      helpDeskPenaltyPoints: isCurrentWeek ? (existing?.helpDeskPenaltyPoints ?? 0) : 0,
+      adjustedScore: isCurrentWeek
+        ? Math.max(0, monthlyScore - (existing?.helpDeskPenaltyPoints ?? 0))
+        : monthlyScore,
+      helpDeskPenalties: isCurrentWeek ? (existing?.helpDeskPenalties ?? []) : [],
       lastUpdated: existing?.lastUpdated ?? null,
     };
   }
@@ -1266,6 +1272,11 @@ function ScoreList({
               <div className="shrink-0 text-right">
                 <p className={cn('text-xl sm:text-2xl font-bold', getScoreColor(score.monthlyScore))}>{score.monthlyScore}%</p>
                 <p className="text-[11px] text-gray-400">Portal MIS</p>
+                {score.helpDeskPenaltyPoints > 0 && (
+                  <p className="mt-1 text-xs font-semibold text-red-600" title="Adjusted score after HR Help Desk SLA penalties">
+                    Score: {score.monthlyScore} | HD Penalty: -{score.helpDeskPenaltyPoints} | Adjusted: {score.adjustedScore}
+                  </p>
+                )}
                 <p className={cn('mt-1 text-sm font-semibold', getGapColor(score.pdfGapPercent))}>
                   {score.pdfGapLabel ?? '—'}
                 </p>
@@ -1282,6 +1293,24 @@ function ScoreList({
 
             {selected && (
               <div className="space-y-4 border-t border-white/70 bg-white/70 px-4 py-3">
+                {score.helpDeskPenaltyPoints > 0 && (
+                  <div className="rounded-lg border border-red-200 bg-red-50/80 p-3 text-xs text-red-900">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                      <span>Score: {score.monthlyScore} | HD Penalty: -{score.helpDeskPenaltyPoints} | Adjusted: {score.adjustedScore}</span>
+                      <span>{score.helpDeskOverdueCount} overdue HD issue{score.helpDeskOverdueCount === 1 ? '' : 's'}</span>
+                    </div>
+                    {Array.isArray(score.helpDeskPenalties) && score.helpDeskPenalties.length > 0 && (
+                      <ul className="mt-2 space-y-1 text-[11px] text-red-800">
+                        {score.helpDeskPenalties.map((p: any) => (
+                          <li key={p.id || p.issueId} className="flex items-center justify-between gap-2">
+                            <span className="truncate">{p.issueTitle || p.issueId}</span>
+                            <span className="shrink-0 font-mono">-{p.penaltyPoints} pts</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 <MisDashboard
                   score={score}
                   mis={mis ?? null}

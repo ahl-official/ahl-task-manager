@@ -172,6 +172,27 @@ export interface UserScore {
   onTimeCount: number;
   lateCount: number;
   monthlyScore: number;
+  helpDeskOverdueCount?: number;
+  helpDeskPenaltyPoints?: number;
+  adjustedScore?: number;
+  penaltyMonthKey?: string;
+  helpDeskPenalties?: Array<{
+    id: string;
+    issueId: string;
+    issueTitle: string;
+    issuePriority: string;
+    taskId: string;
+    hrUid: string;
+    hrName: string;
+    originalDeadline: string;
+    effectiveDeadline: string;
+    expiredAt: string;
+    penaltyPoints: number;
+    monthKey: string;
+    reason: string;
+    status: string;
+    createdAt: string;
+  }>;
   lastUpdated: FirestoreTimestamp;
 }
 

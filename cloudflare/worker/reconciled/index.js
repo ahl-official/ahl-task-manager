@@ -2,7 +2,7 @@ import { routeLifecycle } from './lifecycle.js';
 import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount, ensureTaskCountsTable } from './read-optimizations.js';
 import { routeIdeas } from './ideas.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
-import { routeVoiceup } from './voiceup.js';
+import { routeVoiceup, evaluateHrSlaPenalties, getHrPenaltySummaryMap } from './voiceup.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -1350,12 +1350,29 @@ __name(routeTasks, "routeTasks");
 async function routeScores(req, env, url) {
   if (url.pathname === "/scores" && req.method === "GET") {
     const uid = url.searchParams.get("uid");
+    const monthKey = url.searchParams.get("month") || new Date().toISOString().slice(0, 7);
+    await evaluateHrSlaPenalties(env).catch(() => {});
+    const penaltyMap = await getHrPenaltySummaryMap(env, monthKey).catch(() => new Map());
+    const enrichScore = (row) => {
+      const base = scoreFromRow(row);
+      const pen = penaltyMap.get(base.uid);
+      const overdueCount = pen ? pen.overdueCount : 0;
+      const penaltyPoints = pen ? pen.penaltyPoints : 0;
+      return {
+        ...base,
+        helpDeskOverdueCount: overdueCount,
+        helpDeskPenaltyPoints: penaltyPoints,
+        adjustedScore: Math.max(0, (base.monthlyScore || 0) - penaltyPoints),
+        penaltyMonthKey: monthKey,
+        helpDeskPenalties: pen ? pen.penalties : [],
+      };
+    };
     if (uid) {
       const row = await env.DB.prepare("SELECT * FROM scores WHERE uid = ?").bind(uid).first();
-      return json({ success: true, data: row ? scoreFromRow(row) : null });
+      return json({ success: true, data: row ? enrichScore(row) : null });
     }
     const rows = await env.DB.prepare("SELECT * FROM scores ORDER BY monthly_score DESC").all();
-    return json({ success: true, data: rows.results.map(scoreFromRow) });
+    return json({ success: true, data: rows.results.map(enrichScore) });
   }
   if (url.pathname === "/logs" && req.method === "POST") {
     const data = await body(req);

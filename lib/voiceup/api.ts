@@ -39,17 +39,19 @@ export async function dispatchVoiceupAssignmentNotification(issueId: string) {
   }
 
   try {
+    const waMessage = `${msgTaskAssigned({
+      taskId: claim.task.taskId,
+      description: claim.task.description,
+      priority: claim.task.priority,
+      endDate: 'Set by assignee in portal',
+      createdByName: claim.task.createdByName,
+      acceptanceRequired: false,
+      datesRequired: true,
+    })}\n\n⚠️ *HR Help Desk SLA Warning:* If this raised issue is not completed within the SLA deadline, a *-3 point* score penalty will be applied (up to 20 pts/month).`;
+
     const waRes = await sendWhatsApp(
       claim.task.assignedToWa,
-      msgTaskAssigned({
-        taskId: claim.task.taskId,
-        description: claim.task.description,
-        priority: claim.task.priority,
-        endDate: 'Set by assignee in portal',
-        createdByName: claim.task.createdByName,
-        acceptanceRequired: false,
-        datesRequired: true,
-      }),
+      waMessage,
       claim.task.taskId,
       { recipientUid: claim.task.assignedTo },
     );

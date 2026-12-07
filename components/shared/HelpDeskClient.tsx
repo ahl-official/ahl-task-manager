@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Bell,
   CheckCircle2,
@@ -31,6 +32,32 @@ interface Props {
   session?: SessionUser | null;
 }
 
+interface VoiceupIssueView {
+  id: string;
+  taskId?: string;
+  title: string;
+  description?: string;
+  priority: string;
+  slaHours: number;
+  effectiveDeadline?: string | null;
+  resolutionDeadline?: string | null;
+  slaRemainingSeconds?: number | null;
+  slaTimerState?: 'running' | 'paused' | 'resolved' | 'overdue' | 'deleted';
+  status: string;
+  reporterName?: string;
+  assignedHrName?: string | null;
+  proposedSolution?: string | null;
+  rejectionReason?: string | null;
+}
+
+function formatCountdown(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
 export default function HelpDeskClient({ session }: Props) {
   const role = session?.role || 'member';
   const isActualAdmin = role === 'admin';
@@ -40,7 +67,33 @@ export default function HelpDeskClient({ session }: Props) {
 
   // Mode: strictly determined by the logged-in user's role (no switcher toggle)
   const isAdmin = isActualAdmin;
+  const isHr = String(department || '').trim().toLowerCase() === 'hr' || session?.uid === 'user-amit';
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
+  const [voiceupIssues, setVoiceupIssues] = useState<VoiceupIssueView[]>([]);
+  const [loadingIssues, setLoadingIssues] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!session?.uid) return;
+    let cancelled = false;
+    setLoadingIssues(true);
+    const endpoint = isAdmin || isHr ? '/api/voiceup/issues/assigned' : '/api/voiceup/issues/my';
+    fetch(endpoint)
+      .then(r => r.json())
+      .then(payload => {
+        if (!cancelled && payload?.success && Array.isArray(payload.data)) {
+          setVoiceupIssues(payload.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoadingIssues(false); });
+    return () => { cancelled = true; };
+  }, [session?.uid, isAdmin, isHr]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [ticketSubject, setTicketSubject] = useState('');
   const [ticketMessage, setTicketMessage] = useState('');
   const [ticketCategory, setTicketCategory] = useState('Task Issue');
@@ -342,6 +395,111 @@ export default function HelpDeskClient({ session }: Props) {
           </div>
         </div>
       </div>
+
+      {(isHr || isAdmin) && (
+        <div
+          className={
+            isHr && !isAdmin
+              ? 'rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm text-amber-950 flex items-center gap-2.5 shadow-sm'
+              : 'rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs sm:text-sm text-slate-700 flex items-center gap-2.5'
+          }
+          role="note"
+        >
+          <AlertTriangle
+            size={16}
+            className={isHr && !isAdmin ? 'shrink-0 text-amber-600' : 'shrink-0 text-slate-500'}
+          />
+          <p className="font-medium">
+            {isAdmin && !isHr ? 'HR SLA Policy: ' : ''}
+            Missed SLA deadlines incur a 3-point deduction per issue (max 20 points/month).
+          </p>
+        </div>
+      )}
+
+      {(loadingIssues || voiceupIssues.length > 0) && (
+        <section className="card p-4 border border-gray-200 space-y-3" aria-label="Help Desk SLA Queue">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900">
+              {isAdmin || isHr ? 'Assigned Help Desk Issues' : 'My Help Desk Issues'}
+            </h2>
+            <span className="text-xs font-medium text-gray-500">{voiceupIssues.length} active/recent</span>
+          </div>
+
+          {loadingIssues ? (
+            <div className="flex items-center gap-2 text-xs text-gray-500 py-2">
+              <Loader2 size={14} className="animate-spin" />
+              <span>Loading Help Desk issues…</span>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {voiceupIssues.slice(0, 10).map(issue => {
+                const deadlineIso = issue.effectiveDeadline || issue.resolutionDeadline;
+                const liveRemaining =
+                  issue.slaTimerState === 'paused'
+                    ? issue.slaRemainingSeconds ?? 0
+                    : deadlineIso
+                    ? Math.floor((Date.parse(deadlineIso) - nowMs) / 1000)
+                    : (issue.slaRemainingSeconds ?? 0);
+
+                const isResolved = issue.status === 'resolved' || issue.status === 'accepted' || issue.slaTimerState === 'resolved';
+                const isPaused = !isResolved && (issue.slaTimerState === 'paused' || issue.status === 'solution_proposed');
+                const isOverdue = !isResolved && !isPaused && (issue.slaTimerState === 'overdue' || liveRemaining < 0);
+                const isRejected = !isResolved && !isPaused && issue.status === 'rejected';
+
+                let statusLabel = `Time remaining: ${formatCountdown(liveRemaining)}`;
+                let badgeClass = 'bg-blue-50 text-blue-800 border-blue-200';
+                if (isResolved) {
+                  statusLabel = 'Resolved';
+                  badgeClass = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+                } else if (isPaused) {
+                  statusLabel = 'Waiting for employee response';
+                  badgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
+                } else if (isOverdue) {
+                  statusLabel = isHr || isAdmin ? 'SLA expired · 3-point HR penalty' : 'SLA expired';
+                  badgeClass = 'bg-red-50 text-red-800 border-red-200';
+                } else if (isRejected) {
+                  statusLabel = `Solution rejected · Timer resumed (${formatCountdown(liveRemaining)})`;
+                  badgeClass = 'bg-orange-50 text-orange-800 border-orange-200';
+                }
+
+                return (
+                  <div key={issue.id} className="rounded-lg border border-gray-200 bg-white p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-900 truncate">{issue.title}</p>
+                        <p className="text-[11px] text-gray-500">
+                          {issue.priority} · {issue.slaHours}h SLA
+                          {issue.taskId ? ` · ${issue.taskId}` : ''}
+                        </p>
+                      </div>
+                      <span className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-mono font-semibold ${badgeClass}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+
+                    {(issue.description || issue.proposedSolution || issue.rejectionReason) && (
+                      <details className="text-xs text-gray-600">
+                        <summary className="cursor-pointer font-medium text-brand-700 hover:underline">
+                          Details
+                        </summary>
+                        <div className="mt-1.5 space-y-1 border-t border-gray-100 pt-1.5">
+                          {issue.description && <p>{issue.description}</p>}
+                          {issue.proposedSolution && (
+                            <p><strong className="text-gray-800">Proposed:</strong> {issue.proposedSolution}</p>
+                          )}
+                          {issue.rejectionReason && (
+                            <p><strong className="text-red-700">Rejected:</strong> {issue.rejectionReason}</p>
+                          )}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Admin Bell Clarification Notice */}
       {!isAdmin && (

@@ -13,8 +13,18 @@ interface ClaimedPushIssue {
   priority: string;
   resolutionDeadline?: string | null;
   effectiveDeadline?: string | null;
+  slaRemainingSeconds?: number | null;
   reporterUid: string;
   taskId: string;
+}
+
+function formatRemainingTime(seconds?: number | null): string | null {
+  if (seconds == null || !Number.isFinite(seconds)) return null;
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
 function formatUtcDeadline(iso?: string | null): string {
@@ -48,12 +58,13 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
   }
 
   const deadlineStr = formatUtcDeadline(claim.issue.effectiveDeadline || claim.issue.resolutionDeadline);
+  const remainingStr = formatRemainingTime(claim.issue.slaRemainingSeconds);
   let title = '';
   let body = '';
   let channelId = 'voiceup_updates';
   if (event === 'issue_created') {
     title = `New VoiceUp Issue (${claim.issue.priority})`;
-    body = `${claim.issue.title} · Due ${deadlineStr}`;
+    body = `${claim.issue.title} · Due ${deadlineStr} · Warning: -3 score pts if not completed in SLA`;
     channelId = 'voiceup_hr_alerts';
   } else if (event === 'solution_proposed') {
     title = 'HR Proposed a Resolution';
@@ -61,7 +72,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
     channelId = 'voiceup_updates';
   } else if (event === 'issue_rejected') {
     title = `Resolution Rejected (${claim.issue.priority})`;
-    body = `${claim.issue.title} — SLA resumed (${deadlineStr})`;
+    body = `${claim.issue.title} (${claim.issue.taskId || claim.issue.id}) — Solution rejected. SLA timer resumed${remainingStr ? ` (${remainingStr} remaining)` : ` (due ${deadlineStr})`}.`;
     channelId = 'voiceup_hr_alerts';
   } else {
     title = 'Issue Resolved by Employee';
@@ -79,6 +90,8 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
         taskId: claim.issue.taskId || '',
         priority: claim.issue.priority || 'Medium',
         resolutionDeadline: claim.issue.effectiveDeadline || claim.issue.resolutionDeadline || '',
+        slaRemainingSeconds: claim.issue.slaRemainingSeconds != null ? String(claim.issue.slaRemainingSeconds) : '',
+        deepLink: `/portal/help?issueId=${encodeURIComponent(claim.issue.id)}`,
         targetScreen: 'issue_detail',
       },
       android: {

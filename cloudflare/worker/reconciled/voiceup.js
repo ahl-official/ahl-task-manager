@@ -107,6 +107,10 @@ function issueFromRow(row) {
     pushAcceptedStatus: row.push_accepted_status || 'idle',
     deletedAt: row.deleted_at || null,
     deletedBy: row.deleted_by || null,
+    slaPenaltyWarning:
+      row.status === 'resolved' || row.status === 'accepted' || row.status === 'deleted'
+        ? null
+        : `If not completed within the SLA deadline, a ${HR_PENALTY_POINTS_PER_ISSUE}-point score penalty will be applied (max ${HR_PENALTY_MONTHLY_CAP} pts/month).`,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -144,6 +148,141 @@ async function getActiveActor(env, uid) {
 
 function isVoiceupAdmin(actor) {
   return String(actor?.role || '').toLowerCase() === 'admin';
+}
+
+const HR_PENALTY_POINTS_PER_ISSUE = 3;
+const HR_PENALTY_MONTHLY_CAP = 20;
+const HR_PENALTY_ACTIVATION_KEY = 'voiceup_hr_penalty_activated_at';
+
+export function isEligibleHrForPenalty(user) {
+  if (!user || user.is_active === 0 || user.is_active === false) return false;
+  if (String(user.role || '').toLowerCase() === 'admin') return false;
+  return user.uid === SOLE_HR_RESOLVER_UID || String(user.department || '').trim().toLowerCase() === 'hr';
+}
+
+export async function evaluateHrSlaPenalties(env, nowMs = Date.now()) {
+  const setting = await env.DB.prepare(
+    'SELECT value FROM app_settings WHERE key = ? LIMIT 1',
+  ).bind(HR_PENALTY_ACTIVATION_KEY).first().catch(() => null);
+  const activatedAt = setting?.value ? String(setting.value).trim() : '';
+  if (!activatedAt) {
+    return { evaluated: 0, applied: 0, skippedNoActivation: true };
+  }
+  const activatedMs = Date.parse(activatedAt);
+  if (Number.isNaN(activatedMs)) {
+    return { evaluated: 0, applied: 0, skippedNoActivation: true };
+  }
+
+  const rowsRes = await env.DB.prepare(
+    `SELECT * FROM voiceup_issues
+     WHERE status NOT IN ('resolved', 'accepted', 'deleted')
+       AND sla_timer_state NOT IN ('paused', 'resolved', 'deleted')
+       AND created_at >= ?`,
+  ).bind(activatedAt).all();
+
+  const rows = rowsRes.results || [];
+  let applied = 0;
+  const nowIso = new Date(nowMs).toISOString();
+
+  for (const issue of rows) {
+    const sla = computeSlaFields(issue, nowMs);
+    if (sla.slaTimerState !== 'overdue') continue;
+    if (Date.parse(issue.created_at) < activatedMs) continue;
+
+    const hrUid = issue.assigned_hr_uid || issue.hr_manager_uid || SOLE_HR_RESOLVER_UID;
+    const hrUser = await getActiveActor(env, hrUid);
+    if (!isEligibleHrForPenalty(hrUser)) continue;
+
+    const existing = await env.DB.prepare(
+      'SELECT id FROM voiceup_hr_sla_penalties WHERE issue_id = ? LIMIT 1',
+    ).bind(issue.id).first();
+    if (existing) continue;
+
+    const expiredAt = sla.effectiveDeadline || nowIso;
+    const monthKey = String(expiredAt).slice(0, 7);
+    const sumRow = await env.DB.prepare(
+      "SELECT COALESCE(SUM(penalty_points), 0) AS total_points FROM voiceup_hr_sla_penalties WHERE hr_uid = ? AND month_key = ? AND status = 'applied'",
+    ).bind(hrUser.uid, monthKey).first();
+    const currentPoints = Number(sumRow?.total_points || 0);
+    const remainingCap = Math.max(0, HR_PENALTY_MONTHLY_CAP - currentPoints);
+    const penaltyPoints = Math.min(HR_PENALTY_POINTS_PER_ISSUE, remainingCap);
+    const penaltyStatus = penaltyPoints > 0 ? 'applied' : 'capped';
+    const reason = penaltyPoints > 0
+      ? `Help Desk SLA expired (${penaltyPoints}-point HR deduction)`
+      : `Help Desk SLA expired (monthly ${HR_PENALTY_MONTHLY_CAP}-point cap reached)`;
+
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO voiceup_hr_sla_penalties (
+        id, issue_id, hr_uid, hr_name, original_deadline, effective_deadline,
+        expired_at, penalty_points, month_key, reason, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      'pen_' + crypto.randomUUID(),
+      issue.id,
+      hrUser.uid,
+      hrUser.name || SOLE_HR_DISPLAY_NAME,
+      sla.originalDeadline || expiredAt,
+      sla.effectiveDeadline || expiredAt,
+      expiredAt,
+      penaltyPoints,
+      monthKey,
+      reason,
+      penaltyStatus,
+      nowIso,
+    ).run();
+
+    if (Number(ins?.meta?.changes || 0) > 0 && penaltyPoints > 0) {
+      applied++;
+    }
+  }
+
+  return { evaluated: rows.length, applied };
+}
+
+export async function getHrPenaltySummaryMap(env, monthKey) {
+  const targetMonth = String(monthKey || new Date().toISOString().slice(0, 7)).slice(0, 7);
+  const rowsRes = await env.DB.prepare(
+    `SELECT p.*, i.title AS issue_title, i.priority AS issue_priority, i.task_id AS task_id
+     FROM voiceup_hr_sla_penalties p
+     LEFT JOIN voiceup_issues i ON i.id = p.issue_id
+     WHERE p.month_key = ?
+     ORDER BY p.created_at DESC`,
+  ).bind(targetMonth).all();
+
+  const map = new Map();
+  for (const row of rowsRes.results || []) {
+    const entry = map.get(row.hr_uid) || {
+      hrUid: row.hr_uid,
+      hrName: row.hr_name,
+      monthKey: targetMonth,
+      overdueCount: 0,
+      penaltyPoints: 0,
+      penalties: [],
+    };
+    entry.overdueCount += 1;
+    if (row.status === 'applied') {
+      entry.penaltyPoints = Math.min(HR_PENALTY_MONTHLY_CAP, entry.penaltyPoints + Number(row.penalty_points || 0));
+    }
+    entry.penalties.push({
+      id: row.id,
+      issueId: row.issue_id,
+      issueTitle: row.issue_title || '',
+      issuePriority: row.issue_priority || '',
+      taskId: row.task_id || '',
+      hrUid: row.hr_uid,
+      hrName: row.hr_name,
+      originalDeadline: row.original_deadline,
+      effectiveDeadline: row.effective_deadline,
+      expiredAt: row.expired_at,
+      penaltyPoints: Number(row.penalty_points || 0),
+      monthKey: row.month_key,
+      reason: row.reason,
+      status: row.status,
+      createdAt: row.created_at,
+    });
+    map.set(row.hr_uid, entry);
+  }
+  return map;
 }
 
 export async function routeVoiceup(req, env, url, helpers) {
@@ -258,7 +397,7 @@ export async function routeVoiceup(req, env, url, helpers) {
           issueId,
           'system',
           'VoiceUp Router',
-          `Automatically assigned to ${SOLE_HR_DISPLAY_NAME} (${amit.uid})`,
+          `Automatically assigned to ${SOLE_HR_DISPLAY_NAME} (${amit.uid}) · SLA Penalty Warning: -${HR_PENALTY_POINTS_PER_ISSUE} score pts if not completed within ${slaHours}h SLA (max ${HR_PENALTY_MONTHLY_CAP} pts/month)`,
           t1,
         ),
         env.DB.prepare(
@@ -522,15 +661,24 @@ export async function routeVoiceup(req, env, url, helpers) {
         const pausedAtMs = issue.sla_paused_at ? Date.parse(issue.sla_paused_at) : nowMs;
         const pausedDelta = Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000));
         const totalPaused = Math.max(0, Number(issue.sla_paused_seconds || 0)) + pausedDelta;
+        const resumedSla = computeSlaFields({
+          ...issue,
+          status: 'rejected',
+          sla_timer_state: 'running',
+          sla_paused_seconds: totalPaused,
+        }, nowMs);
+        const remainingOnResume = resumedSla.slaRemainingSeconds != null
+          ? resumedSla.slaRemainingSeconds
+          : (issue.sla_remaining_seconds != null ? Number(issue.sla_remaining_seconds) : 0);
 
         await env.DB.batch([
           env.DB.prepare(
             `UPDATE voiceup_issues
              SET status = 'rejected', rejection_reason = ?, rejected_at = ?,
                  sla_timer_state = 'running', sla_resumed_at = ?, sla_paused_seconds = ?,
-                 push_rejected_status = 'pending', updated_at = ?
+                 sla_remaining_seconds = ?, push_rejected_status = 'pending', updated_at = ?
              WHERE id = ? AND status = 'solution_proposed'`,
-          ).bind(reason, now, now, totalPaused, now, issue.id),
+          ).bind(reason, now, now, totalPaused, remainingOnResume, now, issue.id),
           env.DB.prepare(
             `UPDATE tasks_current
              SET status = 'In Progress', completed_at = NULL, verified_at = NULL, updated_at = ?
@@ -649,6 +797,30 @@ export async function routeVoiceup(req, env, url, helpers) {
         ).bind(actor.uid).run();
       }
       return json({ removed: true });
+    }
+
+    if (path === '/voiceup/penalties/evaluate' && req.method === 'POST') {
+      const d = await req.json().catch(() => ({}));
+      const nowMs = typeof d.nowMs === 'number' ? d.nowMs : Date.now();
+      const result = await evaluateHrSlaPenalties(env, nowMs);
+      return json(result);
+    }
+
+    if (path === '/voiceup/penalties' && req.method === 'GET') {
+      const uid = url.searchParams.get('uid') || '';
+      const monthKey = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+      const actor = await getActiveActor(env, uid);
+      assert(actor, 'Unauthorized', 401);
+      const isAdmin = isVoiceupAdmin(actor);
+      const isHr = isEligibleHrForPenalty(actor);
+      assert(isAdmin || isHr, 'Forbidden', 403);
+
+      await evaluateHrSlaPenalties(env).catch(() => {});
+      const map = await getHrPenaltySummaryMap(env, monthKey);
+      const items = isAdmin
+        ? Array.from(map.values())
+        : [map.get(actor.uid) || { hrUid: actor.uid, hrName: actor.name, monthKey, overdueCount: 0, penaltyPoints: 0, penalties: [] }];
+      return json({ monthKey, items });
     }
 
     return json('Not found', 404);
