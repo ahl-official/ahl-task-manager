@@ -30,16 +30,18 @@ sql.exec(`
   INSERT INTO recurring_templates VALUES ('t','Daily','test','test','u','User','Editor','Daily',
     NULL,NULL,NULL,1,'{}','2026-01-01',NULL);
 `);
-const insert = sql.prepare("INSERT INTO recurring_period_rows(id,template_id,due_date,period_key,status,is_deleted) VALUES (?,'t',?,?,?,?)");
-for (const [id, date, status, deleted] of [
-  ['before', '2026-11-10', 'Pending', 0],
-  ['cutoff', '2026-11-11', 'Pending', 0],
-  ['after-range', '2026-11-18', 'Pending', 0],
-  ['future', '2026-12-02', 'Pending', 0],
-  ['done', '2026-11-12', 'Completed', 0],
-  ['verified', '2026-12-03', 'Verified', 0],
-  ['independent', '2026-11-13', 'Pending', 1],
-]) insert.run(id, date, date, status, deleted);
+const insert = sql.prepare("INSERT INTO recurring_period_rows(id,template_id,due_date,period_key,status,is_deleted,deleted_at) VALUES (?,?,?,?,?,?,?)");
+for (const [id, templateId, date, status, deleted, deletedAt] of [
+  ['before', 't', '2026-11-10', 'Pending', 0, null],
+  ['cutoff', 't', '2026-11-11', 'Pending', 0, null],
+  ['after-range', 't', '2026-11-18', 'Pending', 0, null],
+  ['future', 't', '2026-12-02', 'Pending', 0, null],
+  ['done', 't', '2026-11-12', 'Completed', 0, null],
+  ['verified', 't', '2026-12-03', 'Verified', 0, null],
+  ['independent', 't', '2026-11-13', 'Pending', 1, null],
+  ['independent-prior', 't', '2026-11-14', 'Deleted', 1, '2026-10-01T00:00:00.000Z'],
+  ['other-template-row', 't2', '2026-11-15', 'Deleted', 1, '2026-10-01T00:00:00.000Z'],
+]) insert.run(id, templateId, date, date, status, deleted, deletedAt);
 const DB = {
   prepare: q => ({ bind: (...args) => ({
     first: () => sql.prepare(q).get(...args),
@@ -71,6 +73,10 @@ const response = await routeTrash(new Request(url, {
 assert.equal(response.status, 200);
 for (const id of ['cutoff', 'after-range', 'future']) assert.equal(get(id).is_deleted, 0);
 assert.equal(get('independent').is_deleted, 1);
+assert.equal(get('independent-prior').is_deleted, 1);
+assert.equal(get('independent-prior').status, 'Deleted');
+assert.equal(get('other-template-row').is_deleted, 1);
+assert.equal(get('other-template-row').status, 'Deleted');
 assert.equal(sql.prepare('SELECT is_active FROM recurring_templates').get().is_active, 1);
 console.log('PASS: undo restores this deletion only');
 
