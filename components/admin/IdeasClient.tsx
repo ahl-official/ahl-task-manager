@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Settings as SettingsIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
+import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
 
 interface IdeaPerson {
   uid: string | null;
@@ -22,6 +23,7 @@ interface Idea {
   createdByName: string | null;
   status: 'Open' | 'Dead Requested' | 'Dead';
   deadRemark: string | null;
+  deadRequestedBy: string | null;
   createdAt: string;
 }
 
@@ -52,6 +54,13 @@ export default function IdeasClient({
   const [showSettings, setShowSettings] = useState(false);
   const [selectedPeople, setSelectedPeople] = useState<Record<string, number[]>>({});
   const [creatingIdeaId, setCreatingIdeaId] = useState<string | null>(null);
+  const [assigningIdeaId, setAssigningIdeaId] = useState<string | null>(null);
+  const [assignmentUids, setAssignmentUids] = useState<string[]>([]);
+  const [assignmentSearch, setAssignmentSearch] = useState('');
+  const [savingAssignment, setSavingAssignment] = useState(false);
+  const [deadRequestIdeaId, setDeadRequestIdeaId] = useState<string | null>(null);
+  const [deadRemarkInput, setDeadRemarkInput] = useState('');
+  const [savingDeadRequest, setSavingDeadRequest] = useState(false);
   const isIntern = role === 'intern';
 
   async function load() {
@@ -81,38 +90,65 @@ export default function IdeasClient({
     if (!data.success) throw new Error(data.error);
   }
 
-  async function handleReassign(idea: Idea) {
-    const current = idea.people.map(p => p.name).filter(Boolean).join(', ');
-    const pick = window.prompt(
-      `Who should be tagged on ${idea.id}? Comma-separated names, from:\n${users.map(u => u.name).join(', ')}`,
-      current,
-    );
-    if (pick == null) return;
-    const names = pick.split(',').map(s => s.trim()).filter(Boolean);
-    const matched = names.map(n => users.find(u => u.name.toLowerCase() === n.toLowerCase())).filter(Boolean) as ActiveUser[];
-    if (names.length && matched.length === 0) { toast.error('No active user matched those names'); return; }
-    const people = matched.map(u => ({ uid: u.uid, name: u.name, wa: null, note: null, department: u.department, taskCreated: false, linkedTaskId: null }));
+  function handleReassign(idea: Idea) {
+    setAssigningIdeaId(idea.id);
+    setAssignmentUids(idea.people.map(person => person.uid).filter((uid): uid is string => Boolean(uid) && users.some(user => user.uid === uid)));
+    setAssignmentSearch('');
+  }
+
+  async function saveReassignment(idea: Idea) {
+    const people = assignmentUids.map(uid => {
+      const user = users.find(item => item.uid === uid)!;
+      const existing = idea.people.find(person => person.uid === uid);
+      return {
+        uid: user.uid,
+        name: user.name,
+        wa: existing?.wa || null,
+        note: existing?.note || null,
+        department: user.department,
+        taskCreated: Boolean(existing?.taskCreated),
+        linkedTaskId: existing?.linkedTaskId || null,
+      };
+    });
+    for (const linked of idea.people.filter(person => person.taskCreated && !assignmentUids.includes(person.uid || ''))) {
+      people.push({ uid: linked.uid || '', name: linked.name || '', wa: linked.wa, note: linked.note,
+        department: linked.department, taskCreated: true, linkedTaskId: linked.linkedTaskId });
+    }
+    setSavingAssignment(true);
     try {
       await patch(idea.id, { action: 'assign', people });
       toast.success('Reassigned');
-      load();
+      setAssigningIdeaId(null);
+      setSelectedPeople(current => ({ ...current, [idea.id]: [] }));
+      await load();
     } catch (err: any) { toast.error(err.message || 'Failed to reassign'); }
+    finally { setSavingAssignment(false); }
   }
 
-  async function handleMarkDead(idea: Idea) {
-    const remark = window.prompt(`Why is "${idea.id}" dead? (goes to admin for approval)`);
-    if (!remark) return;
+  function handleMarkDead(idea: Idea) {
+    setDeadRequestIdeaId(idea.id);
+    setDeadRemarkInput('');
+  }
+
+  async function submitDeadRequest(idea: Idea) {
+    const remark = deadRemarkInput.trim();
+    if (!remark) { toast.error('Add a reason for the admin'); return; }
+    setSavingDeadRequest(true);
     try {
       await patch(idea.id, { action: 'request_dead', remark });
+      window.dispatchEvent(new Event('idea-dead-pending-change'));
       toast.success('Dead request sent for admin approval');
-      load();
+      setDeadRequestIdeaId(null);
+      await load();
     } catch (err: any) { toast.error(err.message || 'Failed to request dead'); }
+    finally { setSavingDeadRequest(false); }
   }
 
   async function handleDecideDead(idea: Idea, decision: 'approve' | 'reject') {
     try {
       await patch(idea.id, { action: 'decide_dead', decision });
-      toast.success(decision === 'approve' ? 'Marked Dead' : 'Reopened');
+      window.dispatchEvent(new Event('idea-dead-pending-change'));
+      toast.success(decision === 'approve' ? 'Marked Dead' : 'Dead request rejected');
       load();
     } catch (err: any) { toast.error(err.message || 'Failed to decide'); }
   }
@@ -143,11 +179,9 @@ export default function IdeasClient({
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
-              description: idea.content,
               assignedTo: person.uid,
               category: 'One Time',
               priority: 'Medium',
-              notes: `From Idea List (${idea.id})`,
               ideaId: idea.id,
               ideaPersonIndex: index,
             }),
@@ -168,7 +202,12 @@ export default function IdeasClient({
     }
   }
 
-  const rows = useMemo(() => ideas, [ideas]);
+  const rows = useMemo(() => isAdmin && tab === 'All'
+    ? [...ideas].sort((a, b) => Number(b.status === 'Dead Requested') - Number(a.status === 'Dead Requested'))
+    : ideas, [ideas, isAdmin, tab]);
+  const assigningIdea = ideas.find(idea => idea.id === assigningIdeaId);
+  const deadRequestIdea = ideas.find(idea => idea.id === deadRequestIdeaId);
+  const pendingDeadCount = isAdmin ? ideas.filter(idea => idea.status === 'Dead Requested').length : 0;
 
   function canCreateTaskFor(person: IdeaPerson): boolean {
     if (isIntern) return false;
@@ -200,6 +239,70 @@ export default function IdeasClient({
 
       {showSettings && isAdmin && <IdeaSettingsPanel onClose={() => setShowSettings(false)} />}
 
+      {isAdmin && tab === 'All' && pendingDeadCount > 0 && (
+        <button type="button" onClick={() => setTab('Dead Requested')}
+          className="w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">
+          {pendingDeadCount} idea{pendingDeadCount === 1 ? '' : 's'} waiting for your Dead approval — review requests
+        </button>
+      )}
+
+      {assigningIdea && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Reassign ${assigningIdea.id}`}>
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900">Assign people to {assigningIdea.id}</h2>
+            <p className="mt-1 text-xs text-gray-500">Select one or more people. Anyone with a linked task stays assigned.</p>
+            <input
+              value={assignmentSearch}
+              onChange={event => setAssignmentSearch(event.target.value)}
+              placeholder="Search people or departments"
+              className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+            />
+            <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
+              {users.filter(user => `${user.name} ${user.department}`.toLowerCase().includes(assignmentSearch.toLowerCase())).map(user => {
+                const linked = assigningIdea.people.some(person => person.uid === user.uid && person.taskCreated);
+                return (
+                  <label key={user.uid} className="flex items-center gap-3 rounded-md px-2 py-2 text-sm hover:bg-gray-50">
+                    <input type="checkbox" checked={assignmentUids.includes(user.uid)} disabled={linked || savingAssignment}
+                      onChange={() => setAssignmentUids(current => current.includes(user.uid)
+                        ? current.filter(uid => uid !== user.uid) : [...current, user.uid])} />
+                    <span className="min-w-0 flex-1 truncate">{user.name} <span className="text-gray-500">· {user.department}</span></span>
+                    {linked && <span className="text-xs text-green-700">Task linked</span>}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setAssigningIdeaId(null)} disabled={savingAssignment}
+                className="rounded-md border border-gray-300 px-3 py-2 text-sm">Cancel</button>
+              <button type="button" onClick={() => saveReassignment(assigningIdea)} disabled={savingAssignment}
+                className="rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {savingAssignment ? 'Saving…' : 'Save assignment'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deadRequestIdea && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Request Dead approval for ${deadRequestIdea.id}`}>
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900">Request Dead approval</h2>
+            <p className="mt-1 text-sm text-gray-600">An admin will review {deadRequestIdea.id} and your reason before marking it Dead.</p>
+            <textarea value={deadRemarkInput} onChange={event => setDeadRemarkInput(event.target.value)}
+              placeholder="Why should this idea be marked Dead?" rows={4}
+              className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setDeadRequestIdeaId(null)} disabled={savingDeadRequest}
+                className="rounded-md border border-gray-300 px-3 py-2 text-sm">Cancel</button>
+              <button type="button" onClick={() => submitDeadRequest(deadRequestIdea)} disabled={savingDeadRequest || !deadRemarkInput.trim()}
+                className="rounded-md bg-amber-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {savingDeadRequest ? 'Sending…' : 'Send to admin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="animate-spin" /></div>
       ) : rows.length === 0 ? (
@@ -222,8 +325,9 @@ export default function IdeasClient({
 
                   <div>
                     <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{idea.content}</p>
+                    {(selectedPeople[idea.id] || []).length > 0 && <p className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task text: {ideaTaskDescription(idea.content, idea.people)}</p>}
                     {idea.createdByName && <p className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</p>}
-                    {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead remark: {idea.deadRemark}</p>}
+                    {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</p>}
                   </div>
 
                   <div className="border-t border-gray-100 pt-2.5 space-y-2">
@@ -278,7 +382,7 @@ export default function IdeasClient({
                     {isAdmin && idea.status === 'Dead Requested' && (
                       <>
                         <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 font-medium text-gray-800">Approve Dead</button>
-                        <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700">Reopen</button>
+                        <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700">Reject request</button>
                       </>
                     )}
                   </div>
@@ -308,8 +412,9 @@ export default function IdeasClient({
                         <td className="px-4 py-3.5 max-w-md">
                           <div className="font-mono text-[11px] font-medium text-brand-600">{idea.id}</div>
                           <div className="mt-0.5 whitespace-pre-wrap text-gray-900 font-medium">{idea.content}</div>
+                          {(selectedPeople[idea.id] || []).length > 0 && <div className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task text: {ideaTaskDescription(idea.content, idea.people)}</div>}
                           {idea.createdByName && <div className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</div>}
-                          {idea.deadRemark && <div className="mt-1 text-[11px] text-amber-700">Dead remark: {idea.deadRemark}</div>}
+                          {idea.deadRemark && <div className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</div>}
                         </td>
                         <td className="px-4 py-3.5 space-y-2">
                           {idea.people.length === 0 && <span className="text-xs text-gray-400">Unassigned</span>}
@@ -361,7 +466,7 @@ export default function IdeasClient({
                             {isAdmin && idea.status === 'Dead Requested' && (
                               <>
                                 <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100">Approve Dead</button>
-                                <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50">Reopen</button>
+                                <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50">Reject request</button>
                               </>
                             )}
                           </div>

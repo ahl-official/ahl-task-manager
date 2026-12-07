@@ -32,6 +32,7 @@ import { cfTask } from '@/lib/cloudflare/models';
 import { createRecurringTemplate } from '@/lib/cloudflare/recurring';
 import { indiaTodayKey } from '@/lib/utils/indiaDate';
 import { normalizePersonName, isMisDeliveryExcluded } from '@/lib/utils/names';
+import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
 import { getAllNotificationPreferences, isNotificationEnabled } from '@/lib/reminders/preferences';
 
 
@@ -219,11 +220,14 @@ export async function POST(req: NextRequest) {
       if (!hasCloudflareApi() || isAutomation || session.role === 'intern' || body.category !== 'One Time' || !Number.isInteger(body.ideaPersonIndex) || body.ideaPersonIndex < 0) {
         return NextResponse.json({ success: false, error: 'Invalid idea task request' }, { status: 403 });
       }
-      const idea = await cfApi<{ status: string; people: { uid: string | null; department: string; taskCreated: boolean }[] }>(`/ideas/${encodeURIComponent(String(body.ideaId))}`);
+      const idea = await cfApi<{ status: string; content: string; people: { uid: string | null; name: string | null; department: string; taskCreated: boolean }[] }>(`/ideas/${encodeURIComponent(String(body.ideaId))}`);
       const person = idea.people[body.ideaPersonIndex];
       if (!person || !person.uid || person.uid !== body.assignedTo || person.taskCreated || idea.status !== 'Open' || (session.role !== 'admin' && person.department !== session.department)) {
         return NextResponse.json({ success: false, error: 'Idea person is unavailable for task creation' }, { status: 409 });
       }
+      body.description = ideaTaskDescription(idea.content, idea.people);
+      body.notes = undefined;
+      if (!body.description) return NextResponse.json({ success: false, error: 'Idea has no task text after removing tags' }, { status: 400 });
     }
 
     const desc = String(body.description || '').toLowerCase();

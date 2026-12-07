@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
 import { cfApi, hasCloudflareApi } from '@/lib/cloudflare/api';
 import type { Idea } from '../route';
+import { adminGetAllUsers } from '@/lib/firebase/users';
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getSession();
@@ -44,7 +45,23 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       payload.content = String(body.content || '').trim();
       if (!payload.content) return NextResponse.json({ success: false, error: 'Content is required' }, { status: 400 });
     } else if (action === 'assign') {
-      payload.people = Array.isArray(body.people) ? body.people : [];
+      if (!Array.isArray(body.people) || body.people.length > 50) {
+        return NextResponse.json({ success: false, error: 'Select up to 50 people' }, { status: 400 });
+      }
+      const activeUsers = await adminGetAllUsers();
+      const byUid = new Map(activeUsers.filter(user => user.isActive !== false).map(user => [user.uid, user]));
+      const uids = body.people.map((person: any) => String(person.uid || ''));
+      if (uids.some((uid: string) => !uid || (!byUid.has(uid) && !existing.people.some(person => person.uid === uid && person.taskCreated)))
+        || new Set(uids).size !== uids.length) {
+        return NextResponse.json({ success: false, error: 'Select distinct active users' }, { status: 400 });
+      }
+      payload.people = uids.map((uid: string) => {
+        const previous = existing.people.find(person => person.uid === uid);
+        const user = byUid.get(uid);
+        return { uid, name: user?.name || previous?.name || null, wa: previous?.wa || null, note: previous?.note || null,
+          department: user?.department || previous?.department || 'Unassigned', taskCreated: Boolean(previous?.taskCreated),
+          linkedTaskId: previous?.linkedTaskId || null };
+      });
     } else if (action === 'request_dead') {
       payload.remark = String(body.remark || '').trim();
       payload.requestedBy = session.name;

@@ -57,6 +57,7 @@ export default function Sidebar({
   const [open, setOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [pendingRevisions, setPendingRevisions] = useState<number | null>(null);
+  const [pendingIdeaDead, setPendingIdeaDead] = useState(0);
 
   useEffect(() => {
     setPendingHref(null);
@@ -84,6 +85,27 @@ export default function Sidebar({
       .catch(() => {});
     return () => { cancelled = true; };
   }, [pendingRevisions]);
+
+  useEffect(() => {
+    if (role !== 'admin') return;
+    let cancelled = false;
+    const refresh = () => {
+      fetch('/api/ideas?status=Dead%20Requested', { cache: 'no-store' })
+        .then(res => res.json())
+        .then(json => {
+          if (!cancelled && json?.success && Array.isArray(json.data)) setPendingIdeaDead(json.data.length);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener('idea-dead-pending-change', refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('idea-dead-pending-change', refresh);
+    };
+  }, [role]);
 
   const nav = role === 'admin'
     ? ADMIN_NAV
@@ -149,6 +171,11 @@ export default function Sidebar({
               {(href === '/admin/revisions' || href === '/portal/revisions') && typeof pendingRevisions === 'number' && pendingRevisions > 0 && (
                 <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                   {pendingRevisions}
+                </span>
+              )}
+              {href === '/admin/ideas' && pendingIdeaDead > 0 && (
+                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingIdeaDead}
                 </span>
               )}
             </Link>
