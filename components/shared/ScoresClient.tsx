@@ -552,6 +552,7 @@ export default function ScoresClient({
 
     let deptPlanned = 0;
     let deptDone = 0;
+    let deptOnTime = 0;
     let hasMemberMis = false;
 
     departmentUsers.forEach(user => {
@@ -559,6 +560,7 @@ export default function ScoresClient({
       if (pdf && pdf.planned > 0) {
         deptPlanned += pdf.planned;
         deptDone += pdf.done;
+        deptOnTime += pdf.onTime ?? pdf.done;
         hasMemberMis = true;
       }
     });
@@ -566,10 +568,11 @@ export default function ScoresClient({
     if (!hasMemberMis && departmentTasks.length > 0) {
       deptPlanned = departmentTasks.length;
       deptDone = departmentTasks.filter(task => ['Completed', 'Verified'].includes(task.status)).length;
+      deptOnTime = deptDone;
     }
 
     const deptGapPercent = deptPlanned > 0
-      ? Math.round(((deptDone / deptPlanned) * 100 - 100) * 100) / 100
+      ? Math.round(((deptOnTime / deptPlanned) * 100 - 100) * 100) / 100
       : null;
     const deptGapLabel = formatGapDisplay(deptGapPercent);
 
@@ -712,10 +715,13 @@ export default function ScoresClient({
 
   const scoresWithPdf = sortedScores.map(score => {
     const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
+    const onTimeScore = pdf && pdf.planned > 0
+      ? Math.round(((pdf.onTime / pdf.planned) * 100 - 100) * 100) / 100
+      : (pdf?.onTimeGapPercent ?? pdf?.gapPercent ?? null);
     return {
       ...score,
-      pdfGapPercent: pdf?.gapPercent ?? null,
-      pdfGapLabel: pdf?.gapLabel ?? '—',
+      pdfGapPercent: onTimeScore,
+      pdfGapLabel: formatGapDisplay(onTimeScore),
       mis: pdf,
     };
   });
@@ -1128,10 +1134,13 @@ export default function ScoresClient({
                   {selectedBlock.scores
                     .map(score => {
                       const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
+                      const onTimeScore = pdf.planned > 0
+                        ? Math.round(((pdf.onTime / pdf.planned) * 100 - 100) * 100) / 100
+                        : (pdf.onTimeGapPercent ?? pdf.gapPercent ?? null);
                       return {
                         ...score,
-                        pdfGapPercent: pdf.gapPercent,
-                        pdfGapLabel: pdf.gapLabel,
+                        pdfGapPercent: onTimeScore,
+                        pdfGapLabel: formatGapDisplay(onTimeScore),
                         mis: pdf,
                       };
                     })
@@ -1551,7 +1560,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month Start Date' : 'Week Start Date'}</td>
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month End Date' : 'Week End Date'}</td>
                   <td className="border border-gray-200 px-3 py-3">{monthlyMeta ? 'Month' : 'Week No'}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center" colSpan={2}>Work Done On Time</td>
+                  <td className="border border-gray-200 px-3 py-3 text-center" colSpan={2}>MIS Score</td>
                 </tr>
                 <tr>
                   <td className="border border-gray-200 px-3 py-3" colSpan={3} />

@@ -6,6 +6,20 @@ export function gapPercent(done: number, planned: number): number | null {
   return Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON * Math.max(1, Math.abs(value))) * 100) / 100;
 }
 
+/** Combined MIS score: Work Done On-Time out of Planned tasks (penalizes both incomplete and late tasks). */
+export function workDoneOnTimeGap(row: {
+  onTime?: number | null;
+  planned?: number | null;
+  onTimeGapPercent?: number | null;
+  gapPercent?: number | null;
+} | null | undefined): number | null {
+  if (!row) return null;
+  if (row.planned != null && row.planned > 0 && row.onTime != null) {
+    return gapPercent(row.onTime, row.planned);
+  }
+  return row.onTimeGapPercent ?? row.gapPercent ?? null;
+}
+
 /** MIS Data stores G4 as a decimal fraction (−12.07% → −0.1207). */
 export function gapToDecimal(gap: number | null): number | null {
   if (gap === null || !Number.isFinite(gap)) return null;

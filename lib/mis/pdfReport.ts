@@ -560,12 +560,10 @@ export async function buildWeeklyMisPdfAsync(
     borderColor: grayBorder,
     borderWidth: 1,
   });
-  const boxTitle = 'Work Done On Time';
-  const boxTitleW = fontBold.widthOfTextAtSize(boxTitle, 10);
-  page.drawText(boxTitle, {
-    x: rightBoxX + Math.max(4, (rightBoxWidth - boxTitleW) / 2),
+  page.drawText('MIS Score', {
+    x: rightBoxX + 40,
     y: startY - 15,
-    size: 10,
+    size: 11,
     font: fontBold,
     color: white,
   });
@@ -740,7 +738,7 @@ export async function buildWeeklyMisPdfAsync(
 
   // 1. PERSON SUMMARY BLOCK (White / Light)
   const onTimeScoreStr = score.onTimeGapPercent != null ? (typeof score.onTimeGapPercent === 'number' ? `${score.onTimeGapPercent.toFixed(2)}%` : String(score.onTimeGapPercent)) : calcGap(totalOnTime, totalDone);
-  drawDataRow(white, white, score.name, 'All work should be done', '% Work Not Done', '', totalPlanned, totalDone, mainScoreStr, '', true);
+  drawDataRow(white, white, score.name, 'All work should be done', '% Work Not Done', '', totalPlanned, totalDone, calcGap(totalDone, totalPlanned), '', true);
   drawDataRow(white, white, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', totalDone, totalOnTime, onTimeScoreStr, '', false);
 
   // 2. CHECKLIST TOTAL TASK BLOCK (Light Blue)

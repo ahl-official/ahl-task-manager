@@ -8,7 +8,7 @@ import { filterScoresForSession, filterUsersForSession } from '@/lib/utils/acces
 import ScoresClient from '@/components/shared/ScoresClient';
 import { getMisWeekPeriod, getPreviousMisWeekPeriod } from '@/lib/mis/week';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
-import { formatGapPercent } from '@/lib/mis/sheetFormula';
+import { formatGapPercent, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
 import { normalizePersonName } from '@/lib/utils/names';
 import type { MisWeeklySnapshot } from '@/lib/mis/types';
 
@@ -105,15 +105,18 @@ export default async function PortalScorePage() {
         && row.weekKey !== week.weekKey,
       )
       .sort((a, b) => a.weekStart.localeCompare(b.weekStart))
-      .map(row => ({
-        weekKey: row.weekKey,
-        weekStart: row.weekStart,
-        weekEnd: row.weekEnd,
-        gapPercent: row.gapPercent,
-        gapLabel: formatGapPercent(row.gapPercent),
-        planned: row.planned,
-        done: row.done,
-      }));
+      .map(row => {
+        const scoreGap = workDoneOnTimeGap(row);
+        return {
+          weekKey: row.weekKey,
+          weekStart: row.weekStart,
+          weekEnd: row.weekEnd,
+          gapPercent: scoreGap,
+          gapLabel: formatGapPercent(scoreGap),
+          planned: row.planned,
+          done: row.done,
+        };
+      });
   } catch {
     // optional PDF MIS
   }
@@ -140,7 +143,7 @@ export default async function PortalScorePage() {
     return { text: 'Needs Improvement', bg: 'bg-red-100 text-red-800' };
   }
 
-  const lastWeekGapPercent = lastWeekSnapshot?.gapPercent ?? null;
+  const lastWeekGapPercent = lastWeekSnapshot ? workDoneOnTimeGap(lastWeekSnapshot) : null;
   const lastWeekGapLabel = lastWeekSnapshot ? formatGapPercent(lastWeekGapPercent) : '—';
   const lastWeekBadge = gapStatusBadge(lastWeekGapPercent);
 
