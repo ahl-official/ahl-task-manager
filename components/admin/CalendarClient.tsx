@@ -98,15 +98,15 @@ export default function CalendarClient({ tasks, users }: Props) {
   const startPadding = getDay(startOfMonth(currentDate));
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 sm:p-6 space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 pr-14">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">Calendar</h1>
           <p className="text-sm text-gray-500">Task due dates overview</p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {/* Department filter */}
           <select
             value={departmentFilter}
@@ -115,7 +115,7 @@ export default function CalendarClient({ tasks, users }: Props) {
               setUserFilter('all');
               setSelectedTask(null);
             }}
-            className="input py-1.5 text-xs w-auto min-w-[180px]"
+            className="input py-1.5 text-xs w-full sm:w-auto sm:min-w-[180px]"
           >
             <option value="">Select Department</option>
             {departments.map(department => (
@@ -127,7 +127,7 @@ export default function CalendarClient({ tasks, users }: Props) {
           <select
             value={userFilter}
             onChange={e => setUserFilter(e.target.value)}
-            className="input py-1.5 text-xs w-auto min-w-[160px]"
+            className="input py-1.5 text-xs w-full sm:w-auto sm:min-w-[160px]"
             disabled={!departmentFilter}
           >
             <option value="all">All Individuals</option>
@@ -137,14 +137,14 @@ export default function CalendarClient({ tasks, users }: Props) {
           </select>
 
           {/* Month nav */}
-          <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-xl p-1">
+          <div className="flex flex-1 sm:flex-initial items-center justify-between gap-1 bg-white border border-gray-200 rounded-xl p-1">
             <button
               onClick={() => setCurrentDate(d => subMonths(d, 1))}
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-600"
             >
               <ChevronLeft size={16} />
             </button>
-            <span className="px-3 text-sm font-semibold text-gray-800 min-w-[130px] text-center">
+            <span className="px-2 sm:px-3 text-xs sm:text-sm font-semibold text-gray-800 sm:min-w-[130px] text-center">
               {format(currentDate, 'MMMM yyyy')}
             </span>
             <button
@@ -157,7 +157,7 @@ export default function CalendarClient({ tasks, users }: Props) {
 
           <button
             onClick={() => setCurrentDate(new Date())}
-            className="btn-secondary py-1.5 text-xs"
+            className="btn-secondary py-1.5 text-xs shrink-0"
           >
             Today
           </button>
@@ -186,64 +186,68 @@ export default function CalendarClient({ tasks, users }: Props) {
         </div>
       ) : (
       <div className="card overflow-hidden">
-        {/* Day headers */}
-        <div className="grid grid-cols-7 border-b border-gray-100">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-            <div key={d} className="py-2.5 text-center text-xs font-semibold text-gray-400">
-              {d}
-            </div>
-          ))}
-        </div>
-
-        {/* Days */}
-        <div className="grid grid-cols-7">
-          {/* Padding cells */}
-          {Array.from({ length: startPadding }).map((_, i) => (
-            <div key={`pad-${i}`} className="min-h-[100px] border-b border-r border-gray-50 bg-gray-50/50" />
-          ))}
-
-          {days.map(day => {
-            const dayTasks  = getTasksForDay(day);
-            const isCurrentMonth = isSameMonth(day, currentDate);
-            const showMax   = 3;
-            const overflow  = dayTasks.length - showMax;
-
-            return (
-              <div
-                key={day.toISOString()}
-                className={cn(
-                  'min-h-[100px] border-b border-r border-gray-100 p-1.5 transition-colors',
-                  !isCurrentMonth && 'bg-gray-50/30',
-                  isToday(day) && 'bg-brand-50/40',
-                )}
-              >
-                <p className={cn(
-                  'text-xs font-medium mb-1 w-6 h-6 flex items-center justify-center rounded-full',
-                  isToday(day)
-                    ? 'bg-brand-600 text-white'
-                    : 'text-gray-500',
-                )}>
-                  {format(day, 'd')}
-                </p>
-
-                <div className="space-y-0.5">
-                  {dayTasks.slice(0, showMax).map(task => (
-                    <button
-                      key={task.taskId}
-                      onClick={() => setSelectedTask(task)}
-                      className="w-full text-left flex items-center gap-1 bg-white rounded-md px-1.5 py-1 text-[10px] font-medium text-gray-700 hover:bg-brand-50 border border-gray-100 hover:border-brand-200 transition-colors truncate"
-                    >
-                      <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', PRIORITY_DOT[task.priority])} />
-                      <span className="truncate">{task.description}</span>
-                    </button>
-                  ))}
-                  {overflow > 0 && (
-                    <p className="text-[10px] text-brand-600 font-medium pl-1">+{overflow} more</p>
-                  )}
+        <div className="overflow-x-auto">
+          <div className="min-w-[640px]">
+            {/* Day headers */}
+            <div className="grid grid-cols-7 border-b border-gray-100">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
+                <div key={d} className="py-2.5 text-center text-xs font-semibold text-gray-400">
+                  {d}
                 </div>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+
+            {/* Days */}
+            <div className="grid grid-cols-7">
+              {/* Padding cells */}
+              {Array.from({ length: startPadding }).map((_, i) => (
+                <div key={`pad-${i}`} className="min-h-[100px] border-b border-r border-gray-50 bg-gray-50/50" />
+              ))}
+
+              {days.map(day => {
+                const dayTasks  = getTasksForDay(day);
+                const isCurrentMonth = isSameMonth(day, currentDate);
+                const showMax   = 3;
+                const overflow  = dayTasks.length - showMax;
+
+                return (
+                  <div
+                    key={day.toISOString()}
+                    className={cn(
+                      'min-h-[100px] border-b border-r border-gray-100 p-1.5 transition-colors',
+                      !isCurrentMonth && 'bg-gray-50/30',
+                      isToday(day) && 'bg-brand-50/40',
+                    )}
+                  >
+                    <p className={cn(
+                      'text-xs font-medium mb-1 w-6 h-6 flex items-center justify-center rounded-full',
+                      isToday(day)
+                        ? 'bg-brand-600 text-white'
+                        : 'text-gray-500',
+                    )}>
+                      {format(day, 'd')}
+                    </p>
+
+                    <div className="space-y-0.5">
+                      {dayTasks.slice(0, showMax).map(task => (
+                        <button
+                          key={task.taskId}
+                          onClick={() => setSelectedTask(task)}
+                          className="w-full text-left flex items-center gap-1 bg-white rounded-md px-1.5 py-1 text-[10px] font-medium text-gray-700 hover:bg-brand-50 border border-gray-100 hover:border-brand-200 transition-colors truncate"
+                        >
+                          <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', PRIORITY_DOT[task.priority])} />
+                          <span className="truncate">{task.description}</span>
+                        </button>
+                      ))}
+                      {overflow > 0 && (
+                        <p className="text-[10px] text-brand-600 font-medium pl-1">+{overflow} more</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
       )}

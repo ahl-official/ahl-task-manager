@@ -275,7 +275,7 @@ export default function RevisionsClient({
           isDeadRequest && rev.status === 'pending' && 'border-rose-200 ring-rose-100'
         )}
       >
-        <div className="flex items-start justify-between gap-3 sm:gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-4">
           <div className="flex-1 space-y-2 min-w-0">
             {/* Task info & Type Badge */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -367,12 +367,12 @@ export default function RevisionsClient({
 
           {/* Actions */}
           {canDecide && (
-            <div className="flex flex-col gap-2 shrink-0">
+            <div className="flex flex-row sm:flex-col gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => decide(rev.id, rev.taskId, 'approved')}
                 disabled={!!loading}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:py-2 bg-green-600 text-white rounded-xl text-xs font-medium hover:bg-green-700 disabled:opacity-60 transition-colors shadow-xs"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-xl text-xs font-medium hover:bg-green-700 disabled:opacity-60 transition-colors shadow-xs"
               >
                 {loading === rev.id + 'approved'
                   ? <Loader2 size={12} className="animate-spin" />
@@ -384,7 +384,7 @@ export default function RevisionsClient({
                 type="button"
                 onClick={() => decide(rev.id, rev.taskId, 'rejected')}
                 disabled={!!loading}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 sm:py-2 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-medium hover:bg-red-100 disabled:opacity-60 transition-colors shadow-xs"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-medium hover:bg-red-100 disabled:opacity-60 transition-colors shadow-xs"
               >
                 {loading === rev.id + 'rejected'
                   ? <Loader2 size={12} className="animate-spin" />
@@ -422,7 +422,7 @@ export default function RevisionsClient({
       {/* Search Bar & Filter Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Search input */}
-        <div className="relative flex-1 min-w-[220px]">
+        <div className="relative flex-1 min-w-0 sm:min-w-[220px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             type="text"
@@ -444,12 +444,12 @@ export default function RevisionsClient({
         </div>
 
         {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 shrink-0 bg-gray-100/80 p-1 rounded-xl">
+        <div className="flex w-full sm:w-auto items-center gap-1 sm:gap-1.5 shrink-0 bg-gray-100/80 p-1 rounded-xl overflow-x-auto">
           <button
             type="button"
             onClick={() => handleStatusFilterChange('all')}
             className={cn(
-              'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all',
+              'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap text-center',
               statusFilter === 'all'
                 ? 'bg-white text-gray-900 shadow-2xs'
                 : 'text-gray-600 hover:text-gray-900'
@@ -461,7 +461,7 @@ export default function RevisionsClient({
             type="button"
             onClick={() => handleStatusFilterChange('pending')}
             className={cn(
-              'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all inline-flex items-center gap-1.5',
+              'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap',
               statusFilter === 'pending'
                 ? 'bg-amber-500 text-white shadow-2xs'
                 : 'text-amber-800 hover:bg-amber-50'
@@ -473,7 +473,7 @@ export default function RevisionsClient({
             type="button"
             onClick={() => handleStatusFilterChange('resolved')}
             className={cn(
-              'px-3 py-1.5 text-xs font-semibold rounded-lg transition-all',
+              'flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap text-center',
               statusFilter === 'resolved'
                 ? 'bg-white text-gray-900 shadow-2xs'
                 : 'text-gray-600 hover:text-gray-900'

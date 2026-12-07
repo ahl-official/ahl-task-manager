@@ -745,7 +745,7 @@ export default function ScoresClient({
 
   const dateFilterBar = (
     <div className="flex flex-wrap items-center gap-3">
-      <div ref={nameBoxRef} className="relative min-w-[220px] flex-1 basis-[240px]">
+      <div ref={nameBoxRef} className="relative w-full sm:w-auto sm:min-w-[220px] sm:flex-1 sm:basis-[240px]">
         <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
         <input
           type="text"
@@ -787,7 +787,7 @@ export default function ScoresClient({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
           <button
             type="button"
@@ -815,14 +815,14 @@ export default function ScoresClient({
           </button>
         </div>
 
-        <div className="flex min-h-10 min-w-[560px] flex-1 flex-wrap items-center gap-2 transition-all duration-200">
+        <div className="flex min-h-10 w-full min-w-0 flex-1 flex-wrap items-center gap-2 transition-all duration-200">
         {periodMode === 'weekly' ? (
           <>
             <button
               type="button"
               onClick={selectPrevWeek}
               title="Previous week"
-              className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
             >
               <ChevronLeft size={18} />
             </button>
@@ -830,7 +830,7 @@ export default function ScoresClient({
             <select
               value={selectedWeekMeta.weekStart}
               onChange={e => onSelectWeekStart(e.target.value)}
-              className="min-w-[220px] flex-1 rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-0 flex-1 sm:min-w-[220px] rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS week"
             >
               {weekOptions.map(w => (
@@ -840,7 +840,7 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <div className="flex min-w-[190px] flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
+            <div className="flex w-full sm:w-auto sm:min-w-[190px] sm:flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
               <Calendar size={16} className="shrink-0 text-gray-400" />
               <input
                 type="date"
@@ -857,12 +857,12 @@ export default function ScoresClient({
               onClick={selectNextWeek}
               disabled={!canGoNext}
               title={canGoNext ? 'Next week' : 'Current week'}
-              className="flex h-9.5 w-9.5 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
             >
               <ChevronRight size={18} />
             </button>
 
-            <span className="min-w-[145px] whitespace-nowrap text-xs font-medium text-gray-500">
+            <span className="text-xs font-medium text-gray-500">
               {selectedWeekMeta.weekKey} · {isCurrentWeek ? 'current' : 'completed'}
             </span>
           </>
@@ -871,7 +871,7 @@ export default function ScoresClient({
             <select
               value={monthNum}
               onChange={e => setMonthNum(Number(e.target.value))}
-              className="min-w-[135px] flex-1 rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-[120px] flex-1 rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS month"
             >
               {MONTHS.map((name, index) => (
@@ -882,7 +882,7 @@ export default function ScoresClient({
             <select
               value={monthYear}
               onChange={e => setMonthYear(Number(e.target.value))}
-              className="min-w-[110px] rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              className="min-w-[96px] rounded-lg border border-gray-200 bg-white py-2 px-3 text-sm font-medium text-gray-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               aria-label="Select MIS year"
             >
               {Array.from({ length: currentYear - 2024 + 1 }, (_, index) => currentYear - index).map(value => (
@@ -890,7 +890,7 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <span className="min-w-[210px] whitespace-nowrap text-xs font-medium text-gray-500">
+            <span className="w-full sm:w-auto text-xs font-medium text-gray-500">
               {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
             </span>
           </>
@@ -945,11 +945,11 @@ export default function ScoresClient({
       {dateFilterBar}
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-3">
-        <details className="relative min-w-[220px] flex-1 sm:flex-none">
+        <details className="relative w-full sm:w-auto sm:min-w-[220px]">
           <summary className="cursor-pointer rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
             Select members for PDF ({selectedReportCount})
           </summary>
-          <div className="absolute left-0 top-full z-40 mt-1 w-full min-w-[260px] max-w-[360px] rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+          <div className="absolute left-0 top-full z-40 mt-1 w-full sm:min-w-[260px] max-w-[360px] rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
             <input type="search" aria-label="Search PDF members" placeholder="Search name or department…"
               value={pdfMemberQuery} onChange={event => setPdfMemberQuery(event.target.value)}
               className="input mb-2 w-full" />
@@ -1020,7 +1020,7 @@ export default function ScoresClient({
               setSelectedUser(null);
               setFilter('all');
             }}
-            className="card min-h-[190px] p-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
+            className="card p-4 sm:p-5 sm:min-h-[190px] text-left transition-all hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -1038,7 +1038,7 @@ export default function ScoresClient({
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-4 gap-2">
+            <div className="mt-4 sm:mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { label: 'Total', value: block.counts.total, color: 'text-gray-700' },
                 { label: 'Active', value: block.counts.active, color: 'text-blue-700' },
@@ -1058,13 +1058,13 @@ export default function ScoresClient({
       {selectedBlock && mounted && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-3 sm:p-4 w-screen h-screen">
           <div className="flex max-h-[96vh] w-full max-w-[96vw] flex-col overflow-hidden rounded-2xl bg-white shadow-xl lg:max-w-7xl">
-            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
-                  <Building2 size={22} />
+            <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-gray-100 px-4 py-3.5 sm:px-6 sm:py-5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                  <Building2 size={20} />
                 </div>
-                <div>
-                  <h2 className="text-xl font-semibold text-gray-900 sm:text-2xl">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-gray-900 sm:text-2xl truncate">
                     {selectedUser
                       ? (selectedBlock.scores.find(s => s.uid === selectedUser)?.name || 'Member')
                       : selectedBlock.name}
@@ -1099,7 +1099,7 @@ export default function ScoresClient({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 scrollbar-thin">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 scrollbar-thin">
               {selectedUser ? (
                 (() => {
                   const rawScore = selectedBlock.scores.find(s => s.uid === selectedUser);
@@ -1240,19 +1240,19 @@ function ScoreList({
             <button
               type="button"
               onClick={() => onSelectUser(score.uid)}
-              className="flex w-full items-center gap-4 p-4 text-left"
+              className="flex w-full items-center gap-2.5 sm:gap-4 p-3 sm:p-4 text-left"
             >
-              <div className="w-8 text-center">
-                {index < 3 ? <Trophy size={20} className={cn('mx-auto', index === 0 ? 'text-yellow-500' : index === 1 ? 'text-gray-400' : 'text-orange-400')} /> : <span className="text-sm font-bold text-gray-400">#{index + 1}</span>}
+              <div className="w-6 sm:w-8 text-center shrink-0">
+                {index < 3 ? <Trophy size={18} className={cn('mx-auto', index === 0 ? 'text-yellow-500' : index === 1 ? 'text-gray-400' : 'text-orange-400')} /> : <span className="text-xs sm:text-sm font-bold text-gray-400">#{index + 1}</span>}
               </div>
 
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700">
+              <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white text-xs sm:text-sm font-semibold text-gray-700">
                 {score.name.slice(0, 2).toUpperCase()}
               </div>
 
               <div className="min-w-0 flex-1">
-                <p className="font-semibold text-gray-900">{score.name}</p>
-                <p className="text-xs text-gray-500">{score.department}</p>
+                <p className="font-semibold text-sm sm:text-base text-gray-900 truncate">{score.name}</p>
+                <p className="text-xs text-gray-500 truncate">{score.department}</p>
               </div>
 
               <div className="hidden items-center gap-5 text-sm md:flex">
@@ -1263,7 +1263,7 @@ function ScoreList({
               </div>
 
               <div className="shrink-0 text-right">
-                <p className={cn('text-2xl font-bold', getScoreColor(score.monthlyScore))}>{score.monthlyScore}%</p>
+                <p className={cn('text-xl sm:text-2xl font-bold', getScoreColor(score.monthlyScore))}>{score.monthlyScore}%</p>
                 <p className="text-[11px] text-gray-400">Portal MIS</p>
                 <p className={cn('mt-1 text-sm font-semibold', getGapColor(score.pdfGapPercent))}>
                   {score.pdfGapLabel ?? '—'}
@@ -1675,7 +1675,7 @@ function SimplifiedMisBuckets({ score, mis }: { score: any; mis: MisPersonView |
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-gray-200">
+    <div className="overflow-x-auto rounded-xl border border-gray-200">
       <div className="border-b border-gray-100 bg-gray-50 px-4 py-2">
         <p className="text-xs font-semibold text-gray-700">Simplified buckets (fallback)</p>
       </div>

@@ -179,8 +179,8 @@ export default function IdeasClient({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {TABS.map(t => (
             <button
               key={t}

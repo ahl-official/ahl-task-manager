@@ -171,7 +171,7 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
             ))}
           </select>
         </label>
-        <span className="text-xs text-gray-500 ml-auto">
+        <span className="w-full sm:w-auto text-xs text-gray-500 sm:ml-auto">
           {ranked.length} active staff member{ranked.length === 1 ? '' : 's'} ranked
         </span>
       </div>

@@ -308,9 +308,9 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
   );
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4 pr-14">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">Delegation Dashboard</h1>
           <p className="mt-0.5 text-sm text-gray-500">{activeUsers.length} active team members</p>
@@ -416,10 +416,10 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
           ))}
         </div>
 
-        <div className="ml-auto">
+        <div className="w-full sm:w-auto sm:ml-auto">
           <select
             value={deptFilter}
-            className="input py-1.5 text-xs w-auto"
+            className="input py-1.5 text-xs w-full sm:w-auto"
             onChange={e => { setSelectedUser(null); setSelectedDepartment(null); setDeptFilter(e.target.value); }}
           >
             {departments.map(d => (
@@ -442,7 +442,7 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
             key={block.name}
             type="button"
             onClick={() => { setSelectedUser(null); setSelectedDepartment(block.name); }}
-            className="card flex min-h-[190px] flex-col justify-between p-5 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
+            className="card flex sm:min-h-[190px] flex-col justify-between p-4 sm:p-5 text-left hover:-translate-y-0.5 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-brand-500"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -459,7 +459,7 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
               </span>
             </div>
 
-            <div className="mt-5 grid grid-cols-4 gap-2">
+            <div className="mt-4 sm:mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { label: 'Total', value: block.counts.total, color: 'text-gray-700' },
                 { label: 'Active', value: block.counts.inProgress, color: 'text-blue-700' },
@@ -478,9 +478,9 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
 
       {/* Department users modal */}
       {selectedDepartmentBlock && mounted && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4 w-screen h-screen">
-          <div className="max-h-[86vh] w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-xl">
-            <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-5 py-4">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-3 sm:p-4 w-screen h-screen">
+          <div className="max-h-[90vh] sm:max-h-[86vh] w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-3 sm:gap-4 border-b border-gray-100 px-4 py-3.5 sm:px-5 sm:py-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
                   <Building2 size={18} />
@@ -501,7 +501,7 @@ export default function AdminDashboardClient({ currentUid, taskCounts, users, ta
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 border-b border-gray-100 px-5 py-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-gray-100 px-4 py-3 sm:px-5 sm:py-4">
               {[
                 { label: 'Total', value: selectedDepartmentBlock.counts.total, color: 'text-gray-700' },
                 { label: 'In Progress', value: selectedDepartmentBlock.counts.inProgress, color: 'text-blue-700' },

@@ -255,7 +255,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Assigned To */}
         <div>
           <label className="label">Assign To *</label>
