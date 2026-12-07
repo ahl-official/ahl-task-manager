@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
 import { computeMisScoresForWeek, overlayLiveFmsOnScores } from '@/lib/mis/compute';
 import { buildMisMasterReport } from '@/lib/mis/masterReport';
-import { formatGapPercent } from '@/lib/mis/sheetFormula';
+import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
 import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetLatestMisByPerson, adminGetMisWeeklySnapshots, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { adminGetMisMonthlySnapshots, getMonthDateRange, saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
@@ -17,6 +17,19 @@ function canViewAll(session: { role: string }) {
   return session.role === 'admin' || session.role === 'leader';
 }
 
+function applyLateCredit<T extends MisPersonScore>(row: T): T {
+  const scored = computeG4(row.checklist, row.delegation, row.fms);
+  return {
+    ...row,
+    gapPercent: scored.gapPercent,
+    gapDecimal: gapToDecimal(scored.gapPercent),
+    parameters: row.parameters?.map(param => ({
+      ...param,
+      gapPercent: gapPercent(creditedDone(param.done, param.onTime), param.planned),
+    })) ?? [],
+  };
+}
+
 // Resolve weekly scores the same way for the weekly and monthly views.
 async function loadWeekScores(
   week: ReturnType<typeof getMisWeekPeriod>,
@@ -27,7 +40,7 @@ async function loadWeekScores(
     if (snapshots.length) {
       // For past completed weeks, the snapshot is already final and frozen.
       // Return frozen snapshot directly without re-querying external live Google Sheets!
-      return { rows: snapshots, source: 'snapshot' };
+      return { rows: snapshots.map(applyLateCredit), source: 'snapshot' };
     }
   }
   return {
@@ -76,7 +89,7 @@ export async function GET(req: NextRequest) {
       }
       return NextResponse.json({
         success: true,
-        data: rows.map(row => ({ ...row, gapLabel: formatGapPercent(row.gapPercent) })),
+        data: rows.map(row => ({ ...applyLateCredit(row), gapLabel: formatGapPercent(applyLateCredit(row).gapPercent) })),
         meta: { weekKey, elevated: canViewAll(session) },
       });
     }
@@ -90,7 +103,7 @@ export async function GET(req: NextRequest) {
       }
       return NextResponse.json({
         success: true,
-        data: rows.map(row => ({ ...row, gapLabel: formatGapPercent(row.gapPercent) })),
+        data: rows.map(row => ({ ...applyLateCredit(row), gapLabel: formatGapPercent(applyLateCredit(row).gapPercent) })),
         meta: { elevated: canViewAll(session) },
       });
     }
@@ -198,8 +211,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         success: true,
         data: rows.map(row => ({
-          ...row,
-          gapLabel: formatGapPercent(row.gapPercent),
+          ...applyLateCredit(row),
+          gapLabel: formatGapPercent(applyLateCredit(row).gapPercent),
           weekKey: monthMeta.monthKey,
           weekStart: monthMeta.monthStart,
           weekEnd: monthMeta.monthEnd,
@@ -257,7 +270,7 @@ export async function GET(req: NextRequest) {
       normalizePersonName(row.department) === normalizePersonName(session.department));
     return NextResponse.json({
       success: true,
-      data: rows.map(row => ({ ...row, gapLabel: formatGapPercent(row.gapPercent) })),
+      data: rows.map(row => ({ ...applyLateCredit(row), gapLabel: formatGapPercent(applyLateCredit(row).gapPercent) })),
       meta: {
         taskCounts,
         weekKey: week.weekKey,
@@ -266,7 +279,7 @@ export async function GET(req: NextRequest) {
         weekNumber: week.weekNumber,
         source,
         elevated: canViewAll(session),
-        formula: 'ROUND(done/planned*100 - 100, 2)',
+        formula: 'ROUND((onTime + 0.5 * (done - onTime))/planned*100 - 100, 2)',
         sources: {
           checklist: 'Master sheets (Office / Salon / Weekly)',
           delegation: 'Cloudflare One Time tasks',

@@ -172,7 +172,7 @@ export async function routeLifecycle(req,env,url,h){
       const delta=action==='uncomplete'?-1:1,due=task.delayed_date||task.end_date,onTime=due&&istDay(action==='uncomplete'?task.completed_at||now:now)<=istDay(due),late=Boolean(due)&&!onTime;
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO scores(uid,name,department,wa_number,tasks_assigned,tasks_completed,on_time_count,late_count,monthly_score,last_updated) SELECT ?,?,?,?,0,0,0,0,0,? WHERE ${condition}`).bind(task.assigned_to,task.assigned_to_name,task.department,task.assigned_to_wa||'',now,...guard));
       statements.push(env.DB.prepare(`UPDATE scores SET tasks_completed=MAX(0,tasks_completed+?),on_time_count=MAX(0,on_time_count+?),late_count=MAX(0,late_count+?),last_updated=? WHERE uid=? AND ${condition}`).bind(delta,onTime?delta:0,late?delta:0,now,task.assigned_to,...guard));
-      statements.push(env.DB.prepare(`UPDATE scores SET monthly_score=MIN(100,MAX(0,ROUND(on_time_count*100.0/MAX(tasks_assigned,1)))) WHERE uid=? AND ${condition}`).bind(task.assigned_to,...guard));
+      statements.push(env.DB.prepare(`UPDATE scores SET monthly_score=MIN(100,MAX(0,ROUND((on_time_count+0.5*late_count)*100.0/MAX(tasks_assigned,1)))) WHERE uid=? AND ${condition}`).bind(task.assigned_to,...guard));
     }
     statements.push(...await parentUpdate(env,task,status,{completed_at:completedAt,verified_at:verifiedAt},condition,guard));
     statements.push(env.DB.prepare("UPDATE tasks_current SET status=?,completed_at=?,verified_at=?,accepted_at=COALESCE(accepted_at,?),updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?").bind(status,completedAt,verifiedAt,now,now,task.task_id,task.status,task.updated_at||''));

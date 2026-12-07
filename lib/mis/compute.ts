@@ -1,6 +1,6 @@
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { misCacheGet, misCacheGetLastKnown, misCacheKey, misCacheSet } from '@/lib/mis/cache';
-import { computeG4, emptyBucket, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
+import { computeG4, creditedDone, emptyBucket, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
 import { CHECKLIST_PARAM_LABELS, getChecklistDetailedCounts } from '@/lib/mis/sources/checklist';
 import { getDelegationBuckets } from '@/lib/mis/sources/delegation';
 import { getFmsBuckets } from '@/lib/mis/sources/fms';
@@ -35,7 +35,7 @@ function paramRow(
     planned: bucket.planned,
     done: bucket.done,
     onTime: bucket.onTime,
-    gapPercent: gapPercent(bucket.done, bucket.planned),
+    gapPercent: gapPercent(creditedDone(bucket.done, bucket.onTime), bucket.planned),
   };
 }
 
@@ -186,7 +186,7 @@ export async function overlayLiveFmsOnScores(
                 planned: fmsBucket.planned,
                 done: fmsBucket.done,
                 onTime: fmsBucket.onTime,
-                gapPercent: gapPercent(fmsBucket.done, fmsBucket.planned),
+                gapPercent: gapPercent(creditedDone(fmsBucket.done, fmsBucket.onTime), fmsBucket.planned),
               }
             : param,
         )

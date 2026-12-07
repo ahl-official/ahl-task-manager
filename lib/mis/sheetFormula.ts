@@ -1,4 +1,4 @@
-/** PDF MIS gap score: ROUND(done/planned*100 - 100, 2). Full completion → 0. */
+/** MIS gap score from credited completions out of planned work. */
 
 export function gapPercent(done: number, planned: number): number | null {
   if (!Number.isFinite(done) || !Number.isFinite(planned) || planned <= 0) return null;
@@ -6,16 +6,22 @@ export function gapPercent(done: number, planned: number): number | null {
   return Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON * Math.max(1, Math.abs(value))) * 100) / 100;
 }
 
-/** Combined MIS score: Work Done On-Time out of Planned tasks (penalizes both incomplete and late tasks). */
+/** Completed work earns full credit on time and half credit when late. */
+export function creditedDone(done: number, onTime: number): number {
+  return onTime + Math.max(0, done - onTime) * 0.5;
+}
+
+/** Combined MIS score: full credit on time, half credit late, no credit incomplete. */
 export function workDoneOnTimeGap(row: {
+  done?: number | null;
   onTime?: number | null;
   planned?: number | null;
   onTimeGapPercent?: number | null;
   gapPercent?: number | null;
 } | null | undefined): number | null {
   if (!row) return null;
-  if (row.planned != null && row.planned > 0 && row.onTime != null) {
-    return gapPercent(row.onTime, row.planned);
+  if (row.planned != null && row.planned > 0 && row.onTime != null && row.done != null) {
+    return gapPercent(creditedDone(row.done, row.onTime), row.planned);
   }
   return row.onTimeGapPercent ?? row.gapPercent ?? null;
 }
@@ -72,8 +78,8 @@ export function computeG4(checklist: MisBucket, delegation: MisBucket, fms: MisB
     checklist,
     delegation,
     fms,
-    gapPercent: gapPercent(total.done, total.planned),
-    gapDecimal: gapToDecimal(gapPercent(total.done, total.planned)),
+    gapPercent: gapPercent(creditedDone(total.done, total.onTime), total.planned),
+    gapDecimal: gapToDecimal(gapPercent(creditedDone(total.done, total.onTime), total.planned)),
     // Master E5 is completed work (F4), and F5 is work completed on time.
     onTimeGapPercent: gapPercent(total.onTime, total.done),
   };

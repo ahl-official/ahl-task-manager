@@ -21,7 +21,7 @@ function shouldRunMonthlyReports(now = new Date()) {
 }
 
 export function buildMonthlyReportsFromSnapshots(
-  snapshots: Pick<MisPersonScore, 'uid' | 'name' | 'department' | 'waNumber' | 'weekKey' | 'planned' | 'onTime' | 'onTimeGapPercent' | 'gapPercent'>[],
+  snapshots: Pick<MisPersonScore, 'uid' | 'name' | 'department' | 'waNumber' | 'weekKey' | 'planned' | 'done' | 'onTime' | 'onTimeGapPercent' | 'gapPercent'>[],
   year: number,
   monthIndex0: number,
 ): MisMonthlyPersonReport[] {

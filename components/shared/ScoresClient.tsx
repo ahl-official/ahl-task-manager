@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createTabCache } from '@/lib/utils/tabCache';
+import { creditedDone } from '@/lib/mis/sheetFormula';
 import { createPortal } from 'react-dom';
 import { cn, STATUS_COLORS, normalizeBaseStatus } from '@/lib/utils';
 import { addDaysKey, dateKeyInRange, formatWeekLabel, getMisWeekPeriod, getPreviousMisWeekPeriod, listRecentMisWeeks } from '@/lib/mis/week';
@@ -430,7 +431,7 @@ export default function ScoresClient({
     const done = delegation?.done ?? 0;
     const onTime = delegation?.onTime ?? 0;
     const monthlyScore = assigned > 0
-      ? Math.min(100, Math.max(0, Math.round((onTime / assigned) * 100)))
+      ? Math.min(100, Math.max(0, Math.round((creditedDone(done, onTime) / assigned) * 100)))
       : (isCurrentWeek ? Math.min(100, Math.max(0, existing?.monthlyScore ?? 0)) : 0);
 
     return {
@@ -716,7 +717,7 @@ export default function ScoresClient({
   const scoresWithPdf = sortedScores.map(score => {
     const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
     const onTimeScore = pdf && pdf.planned > 0
-      ? Math.round(((pdf.onTime / pdf.planned) * 100 - 100) * 100) / 100
+      ? Math.round(((creditedDone(pdf.done, pdf.onTime) / pdf.planned) * 100 - 100) * 100) / 100
       : (pdf?.onTimeGapPercent ?? pdf?.gapPercent ?? null);
     return {
       ...score,
@@ -1135,7 +1136,7 @@ export default function ScoresClient({
                     .map(score => {
                       const pdf = getOrSynthesizeMis(pdfByKey, score, activePeriod as any);
                       const onTimeScore = pdf.planned > 0
-                        ? Math.round(((pdf.onTime / pdf.planned) * 100 - 100) * 100) / 100
+                        ? Math.round(((creditedDone(pdf.done, pdf.onTime) / pdf.planned) * 100 - 100) * 100) / 100
                         : (pdf.onTimeGapPercent ?? pdf.gapPercent ?? null);
                       return {
                         ...score,
@@ -1389,17 +1390,17 @@ function MisDashboard({
       done: mis.done ?? (checklist.done + delegation.done + fms.done),
       onTime: mis.onTime ?? (checklist.onTime + delegation.onTime + fms.onTime),
     };
-    const gapOf = (done: number, planned: number) =>
-      planned > 0 ? Math.round(((done / planned) * 100 - 100) * 100) / 100 : null;
+    const gapOf = (done: number, planned: number, onTime = done) =>
+      planned > 0 ? Math.round(((creditedDone(done, onTime) / planned) * 100 - 100) * 100) / 100 : null;
     const gapPercent = mis.gapPercent;
     const onTimeGapPercent = mis.onTimeGapPercent;
     const rawParams = (mis.parameters?.length
       ? mis.parameters
       : [
-        { id: 'daily', label: 'Daily Task', section: 'Checklist', group: 'checklist' as const, planned: checklist.planned, done: checklist.done, onTime: checklist.onTime, gapPercent: gapOf(checklist.done, checklist.planned) },
+        { id: 'daily', label: 'Daily Task', section: 'Checklist', group: 'checklist' as const, planned: checklist.planned, done: checklist.done, onTime: checklist.onTime, gapPercent: gapOf(checklist.done, checklist.planned, checklist.onTime) },
         { id: 'weekly', label: 'Weekly & Monthly', section: 'Checklist', group: 'checklist' as const, planned: 0, done: 0, onTime: 0, gapPercent: null },
-        { id: 'delegation', label: 'Delegation', section: 'Delegation', group: 'delegation' as const, ...delegation, gapPercent: gapOf(delegation.done, delegation.planned) },
-        { id: 'fms', label: 'FMS Total', section: 'FMS', group: 'fms' as const, ...fms, gapPercent: gapOf(fms.done, fms.planned) },
+        { id: 'delegation', label: 'Delegation', section: 'Delegation', group: 'delegation' as const, ...delegation, gapPercent: gapOf(delegation.done, delegation.planned, delegation.onTime) },
+        { id: 'fms', label: 'FMS Total', section: 'FMS', group: 'fms' as const, ...fms, gapPercent: gapOf(fms.done, fms.planned, fms.onTime) },
       ]);
 
     // Merge Office Daily and Salon Daily into a single Daily Task
@@ -1428,7 +1429,7 @@ function MisDashboard({
       }
     }
     if (dailyRow) {
-      dailyRow.gapPercent = gapOf(dailyRow.done, dailyRow.planned);
+      dailyRow.gapPercent = gapOf(dailyRow.done, dailyRow.planned, dailyRow.onTime);
       parameters.unshift(dailyRow);
     }
 
@@ -1476,7 +1477,7 @@ function MisDashboard({
           planned: checklist.planned,
           done: checklist.done,
           onTime: checklist.onTime,
-          gapPercent: gapOf(checklist.done, checklist.planned),
+          gapPercent: gapOf(checklist.done, checklist.planned, checklist.onTime),
           onTimeGapPercent: gapOf(checklist.onTime, checklist.planned),
         },
         {
@@ -1486,7 +1487,7 @@ function MisDashboard({
           planned: delegation.planned,
           done: delegation.done,
           onTime: delegation.onTime,
-          gapPercent: gapOf(delegation.done, delegation.planned),
+          gapPercent: gapOf(delegation.done, delegation.planned, delegation.onTime),
           onTimeGapPercent: gapOf(delegation.onTime, delegation.planned),
         },
         {
@@ -1496,7 +1497,7 @@ function MisDashboard({
           planned: fms.planned,
           done: fms.done,
           onTime: fms.onTime,
-          gapPercent: gapOf(fms.done, fms.planned),
+          gapPercent: gapOf(fms.done, fms.planned, fms.onTime),
           onTimeGapPercent: gapOf(fms.onTime, fms.planned),
         },
       ],
@@ -1511,7 +1512,7 @@ function MisDashboard({
   const onTimeRow = report?.rollups[1];
   const sectionRollups = report?.rollups.slice(2) ?? [];
   const overallOnTimeScore = overall && overall.planned > 0
-    ? Math.round(((overall.onTime / overall.planned) * 100 - 100) * 100) / 100
+    ? Math.round(((creditedDone(overall.done, overall.onTime) / overall.planned) * 100 - 100) * 100) / 100
     : (report?.onTimeGapPercent ?? report?.gapPercent ?? null);
   const misScoreText = overallOnTimeScore !== null ? formatGapDisplay(overallOnTimeScore) : '';
   const parameters = report?.parameters ?? [];
@@ -1671,7 +1672,7 @@ function SimplifiedMisBuckets({ score, mis }: { score: any; mis: MisPersonView |
 
   function gapFor(bucket: MisBucketView) {
     if (!bucket.planned) return null;
-    return Math.round(((bucket.done / bucket.planned) * 100 - 100) * 100) / 100;
+    return Math.round(((creditedDone(bucket.done, bucket.onTime) / bucket.planned) * 100 - 100) * 100) / 100;
   }
 
   return (
