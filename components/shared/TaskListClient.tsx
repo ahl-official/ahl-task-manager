@@ -925,7 +925,7 @@ export default function TaskListClient({
         {role !== 'user' && <select
           value={departmentFilter}
           onChange={e => { setDepartment(e.target.value); setUserFilter('all'); setMineOnly(false); }}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           <option value="all">All Departments</option>
           {departments.map(department => <option key={department} value={department}>{department}</option>)}
@@ -934,7 +934,7 @@ export default function TaskListClient({
         {role !== 'user' && <select
           value={userFilter}
           onChange={e => { setUserFilter(e.target.value); setMineOnly(false); }}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           <option value="all">All Individuals</option>
           {visibleUsers.map(user => <option key={user.uid} value={user.uid}>{user.name}</option>)}
@@ -943,7 +943,7 @@ export default function TaskListClient({
         <select
           value={statusFilter}
           onChange={e => setStatus(e.target.value)}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           {(role === 'user' && isRecurringFilter ? ['all', 'Upcoming', 'Overdue', 'Completed'] : STATUS_OPTIONS).map(s => (
             <option key={s} value={s}>{s === 'all' ? 'All Statuses' : s}</option>
@@ -957,7 +957,7 @@ export default function TaskListClient({
             setCategory(nextCat);
             setStatus('all');
           }}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           {(role === 'user' ? ['all', 'One Time', 'Daily', 'Weekly', 'Monthly'] : CATEGORY_OPTIONS).map(c => (
             <option key={c} value={c}>
@@ -969,7 +969,7 @@ export default function TaskListClient({
         <select
           value={priorityFilter}
           onChange={e => setPriority(e.target.value)}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           <option value="all">All Priorities</option>
           <option value="High">High</option>
@@ -980,7 +980,7 @@ export default function TaskListClient({
         {role !== 'user' && <select
           value={sortMode}
           onChange={e => setSortMode(e.target.value as typeof sortMode)}
-          className="input py-1.5 sm:py-2 text-xs sm:text-sm w-[calc(50%-0.25rem)] sm:w-auto sm:flex-none h-9 sm:h-10"
+          className="input py-1.5 sm:py-2 text-xs sm:text-sm !w-[calc(50%-0.25rem)] sm:!w-auto sm:flex-none h-9 sm:h-10"
         >
           {role === 'admin' && <option value="recommended">Recommended Order</option>}
           <option value="newest">Newest First</option>
