@@ -4,7 +4,7 @@ import { Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getPreviousMisWeekPeriod } from '@/lib/mis/week';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
-import { formatGapPercent } from '@/lib/mis/sheetFormula';
+import { formatGapPercent, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
 import { normalizePersonName } from '@/lib/utils/names';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +32,7 @@ export default async function PortalPage() {
   const prevSnap = prevSnaps.find(row =>
     row.uid === session.uid || normalizePersonName(row.name) === normalizePersonName(session.name)
   );
-  const lastWeekGapPercent: number | null = prevSnap?.gapPercent ?? null;
+  const lastWeekGapPercent: number | null = prevSnap ? workDoneOnTimeGap(prevSnap) : null;
   const lastWeekGapLabel = prevSnap ? formatGapPercent(lastWeekGapPercent) : '—';
 
   return (

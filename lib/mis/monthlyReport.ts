@@ -1,4 +1,4 @@
-import { averageWeekGaps, gapToDecimal } from '@/lib/mis/sheetFormula';
+import { averageWeekGaps, gapToDecimal, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
 import type { MisMonthlyPersonReport, MisPersonScore } from '@/lib/mis/types';
 import { getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
@@ -21,7 +21,7 @@ function shouldRunMonthlyReports(now = new Date()) {
 }
 
 export function buildMonthlyReportsFromSnapshots(
-  snapshots: Pick<MisPersonScore, 'uid' | 'name' | 'department' | 'waNumber' | 'weekKey' | 'gapPercent'>[],
+  snapshots: Pick<MisPersonScore, 'uid' | 'name' | 'department' | 'waNumber' | 'weekKey' | 'planned' | 'onTime' | 'onTimeGapPercent' | 'gapPercent'>[],
   year: number,
   monthIndex0: number,
 ): MisMonthlyPersonReport[] {
@@ -42,8 +42,8 @@ export function buildMonthlyReportsFromSnapshots(
   for (const [, rows] of Array.from(byPerson.entries())) {
     const sample = rows[0];
     const weekGaps = slots.map(slot => {
-      const match = rows.find((row: { weekKey: string; gapPercent: number | null }) => row.weekKey === slot.weekKey);
-      return match?.gapPercent ?? null;
+      const match = rows.find(row => row.weekKey === slot.weekKey);
+      return match ? workDoneOnTimeGap(match) : null;
     });
     while (weekGaps.length < 5) weekGaps.push(null);
 
