@@ -169,7 +169,13 @@ export async function routeLifecycle(req,env,url,h){
     const guard=[task.task_id,task.updated_at||'',task.status],statements=[];
     // Score deltas execute before the guarded task transition, in the same batch.
     if(action!=='verify'){
-      const delta=action==='uncomplete'?-1:1,due=task.delayed_date||task.end_date,onTime=due&&istDay(action==='uncomplete'?task.completed_at||now:now)<=istDay(due),late=Boolean(due)&&!onTime;
+      // An admin completing someone else's forgotten task always counts as on-time —
+      // the point of admin cleanup shouldn't become a late mark against the assignee.
+      // Only the forward 'complete' direction is overridden; 'uncomplete' still reverses
+      // based on the real dates so delta math stays consistent either way.
+      const delta=action==='uncomplete'?-1:1,due=task.delayed_date||task.end_date;
+      const onTime=action==='complete'&&admin?true:(due&&istDay(action==='uncomplete'?task.completed_at||now:now)<=istDay(due));
+      const late=Boolean(due)&&!onTime;
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO scores(uid,name,department,wa_number,tasks_assigned,tasks_completed,on_time_count,late_count,monthly_score,last_updated) SELECT ?,?,?,?,0,0,0,0,0,? WHERE ${condition}`).bind(task.assigned_to,task.assigned_to_name,task.department,task.assigned_to_wa||'',now,...guard));
       statements.push(env.DB.prepare(`UPDATE scores SET tasks_completed=MAX(0,tasks_completed+?),on_time_count=MAX(0,on_time_count+?),late_count=MAX(0,late_count+?),last_updated=? WHERE uid=? AND ${condition}`).bind(delta,onTime?delta:0,late?delta:0,now,task.assigned_to,...guard));
       statements.push(env.DB.prepare(`UPDATE scores SET monthly_score=MIN(100,MAX(0,ROUND((on_time_count+0.5*late_count)*100.0/MAX(tasks_assigned,1)))) WHERE uid=? AND ${condition}`).bind(task.assigned_to,...guard));

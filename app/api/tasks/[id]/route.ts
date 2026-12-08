@@ -159,7 +159,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (shouldCountCompletion) {
         const scoreFields: Parameters<typeof adminIncrementScores>[1] = ['tasksCompleted'];
         const endDate = task.delayedDate ?? task.endDate;
-        if (endDate && now.toMillis() <= endDate.toMillis()) {
+        // Admin cleanup of a forgotten task always counts as on-time — it shouldn't
+        // turn into a late mark against the assignee just because an admin closed it.
+        if (isAdmin || (endDate && now.toMillis() <= endDate.toMillis())) {
           scoreFields.push('onTimeCount');
         } else if (endDate) {
           scoreFields.push('lateCount');
