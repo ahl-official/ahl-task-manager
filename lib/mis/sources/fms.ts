@@ -186,6 +186,13 @@ export async function getFmsDetailedCounts(
 
       const status = cell(row, statusCol);
       let done = isDoneStatus(status, step);
+      // In Refilling v2, delivery completes the job even when an earlier optional
+      // stage was not individually marked Done. Count its planned stages as done.
+      if (!done && step.sheet === 'New Hair Refilling FMS v2.0' && step.id !== 'new-hair-refilling-fms-v2-28') {
+        const deliveredStatus = cell(row, 30).toLowerCase();
+        const deliveredActual = cell(row, 29);
+        done = Boolean(deliveredActual) || ['done', 'completed', 'complete', 'yes', 'true'].includes(deliveredStatus);
+      }
       if (!done && step.actualCol !== undefined) {
         const actual = cell(row, step.actualCol);
         if (actual && actual.trim() !== '') {
