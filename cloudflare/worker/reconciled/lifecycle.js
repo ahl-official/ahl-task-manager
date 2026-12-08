@@ -164,7 +164,10 @@ export async function routeLifecycle(req,env,url,h){
     assert(action!=='complete'||['Pending Accept','In Progress','Overdue'].includes(task.status),'Task cannot be completed in this state',409);
     assert(action!=='complete'||admin||task.end_date,'Set due date before completion');
     const now=new Date().toISOString(),status=action==='uncomplete'?'In Progress':action==='verify'||admin?'Verified':'Completed';
-    const completedAt=action==='uncomplete'?null:task.completed_at||now,verifiedAt=status==='Verified'?task.verified_at||now:null;
+    const due=task.delayed_date||task.end_date;
+    const isAdminLateComplete=action==='complete'&&admin&&due&&istDay(now)>istDay(due);
+    const adminCompletedAt=isAdminLateComplete?new Date(`${istDay(due)}T12:30:00.000Z`).toISOString():now;
+    const completedAt=action==='uncomplete'?null:task.completed_at||adminCompletedAt,verifiedAt=status==='Verified'?task.verified_at||now:null;
     const condition="EXISTS(SELECT 1 FROM tasks_current WHERE task_id=? AND COALESCE(updated_at,'')=? AND status=?)";
     const guard=[task.task_id,task.updated_at||'',task.status],statements=[];
     // Score deltas execute before the guarded task transition, in the same batch.
@@ -173,7 +176,7 @@ export async function routeLifecycle(req,env,url,h){
       // the point of admin cleanup shouldn't become a late mark against the assignee.
       // Only the forward 'complete' direction is overridden; 'uncomplete' still reverses
       // based on the real dates so delta math stays consistent either way.
-      const delta=action==='uncomplete'?-1:1,due=task.delayed_date||task.end_date;
+      const delta=action==='uncomplete'?-1:1;
       const onTime=action==='complete'&&admin?true:(due&&istDay(action==='uncomplete'?task.completed_at||now:now)<=istDay(due));
       const late=Boolean(due)&&!onTime;
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO scores(uid,name,department,wa_number,tasks_assigned,tasks_completed,on_time_count,late_count,monthly_score,last_updated) SELECT ?,?,?,?,0,0,0,0,0,? WHERE ${condition}`).bind(task.assigned_to,task.assigned_to_name,task.department,task.assigned_to_wa||'',now,...guard));
