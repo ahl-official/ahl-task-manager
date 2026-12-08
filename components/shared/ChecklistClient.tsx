@@ -423,7 +423,7 @@ export default function ChecklistClient({
     }
     const action = 'complete';
     const nextStatus = 'Completed' as const;
-    const isOnTime = Boolean(rowDate && indiaDayOffset(rowDate, today) <= 1);
+    const isOnTime = isAdmin || Boolean(rowDate && indiaDayOffset(rowDate, today) <= 1);
 
     // Optimistic UI update for 0ms instant feedback
     const prevRows = rows;
