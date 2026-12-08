@@ -422,6 +422,12 @@ export default function IdeasClient({
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {rows.map(idea => {
               const anyTaskCreated = idea.people.some(p => p.taskCreated);
+              const taskText = ideaTaskDescription(idea.content, idea.people);
+              const selected = (selectedPeople[idea.id] || []).filter(index => {
+                const person = idea.people[index];
+                return person && !person.taskCreated && canCreateTaskFor(person);
+              });
+              const available = idea.people.filter(person => !person.taskCreated && canCreateTaskFor(person)).length;
               return (
                 <div key={idea.id} className="card flex h-full flex-col gap-3 border border-gray-200 bg-white p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-2">
@@ -433,14 +439,16 @@ export default function IdeasClient({
                   </div>
 
                   <div>
-                    <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{idea.content}</p>
-                    {(selectedPeople[idea.id] || []).length > 0 && <p className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task description: {ideaTaskDescription(idea.content, idea.people) || 'No text remains after removing mentions'}</p>}
-                    {idea.createdByName && <p className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</p>}
+                    <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{taskText || 'No description provided'}</p>
+                    {idea.createdByName && <p className="mt-1 text-[11px] text-gray-500">Added by {idea.createdByName}</p>}
                     {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</p>}
                   </div>
 
                   <div className="border-t border-gray-100 pt-2.5 space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">People and tasks</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">People and tasks</p>
+                      {idea.status === 'Open' && available > 0 && <span className="text-[11px] text-gray-500">Choose one or more people</span>}
+                    </div>
                     {idea.people.length === 0 ? (
                       <span className="inline-block text-xs text-gray-400">Unassigned</span>
                     ) : (
@@ -452,7 +460,7 @@ export default function IdeasClient({
                                 {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
                               </div>
                               <div className="text-[11px] text-gray-500">{p.department}</div>
-                              {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">Task created · {p.linkedTaskId}</div>}
+                              {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">Task {p.linkedTaskId} created</div>}
                             </div>
                             {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
                               <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-green-700 shrink-0">
@@ -462,22 +470,29 @@ export default function IdeasClient({
                                   onChange={() => toggleSelectedPerson(idea.id, idx)}
                                   disabled={creatingIdeaId === idea.id}
                                 />
-                                Select
+                                Create task
                               </label>
                             )}
                           </div>
                         ))}
                       </div>
                     )}
-                    {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleCreateTasks(idea)}
-                        disabled={creatingIdeaId === idea.id || !ideaTaskDescription(idea.content, idea.people)}
-                        className="w-full rounded-lg bg-green-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
-                      >
-                        {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
-                      </button>
+                    {!isIntern && idea.status === 'Open' && selected.length > 0 && (
+                      <div className="rounded-lg border border-green-200 bg-green-50 p-3">
+                        <p className="mb-2 text-xs text-green-900">{selected.length} {selected.length === 1 ? 'person selected' : 'people selected'} · one separate task per person</p>
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => setSelectedPeople(current => ({ ...current, [idea.id]: [] }))}
+                            disabled={creatingIdeaId === idea.id} className="rounded-lg border border-green-300 bg-white px-3 py-2 text-xs font-medium text-green-800 disabled:opacity-50">Clear</button>
+                          <button
+                            type="button"
+                            onClick={() => handleCreateTasks(idea)}
+                            disabled={creatingIdeaId === idea.id || !taskText}
+                            className="flex-1 rounded-lg bg-green-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
+                          >
+                            {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selected.length} task${selected.length === 1 ? '' : 's'}`}
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
 
