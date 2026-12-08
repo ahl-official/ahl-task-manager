@@ -908,6 +908,13 @@ export default function TaskListClient({
             <RotateCcw size={14} /> Reset
           </button>
         )}
+        {role === 'user' && (
+          <button type="button" onClick={() => setSearch('')} disabled={!search}
+            className="btn-secondary inline-flex h-9 items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-40 sm:h-10 sm:text-sm"
+            title="Clear task search" aria-label="Reset task search">
+            <RotateCcw size={14} /> Reset
+          </button>
+        )}
         <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
