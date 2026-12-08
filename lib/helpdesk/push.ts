@@ -72,7 +72,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
     channelId = 'helpdesk_updates';
   } else if (event === 'issue_rejected') {
     title = `Resolution Rejected (${claim.issue.priority})`;
-    body = `${claim.issue.title} (${claim.issue.taskId || claim.issue.id}) — Solution rejected. SLA timer resumed${remainingStr ? ` (${remainingStr} remaining)` : ` (due ${deadlineStr})`}.`;
+    body = `${claim.issue.title} (${claim.issue.taskId || claim.issue.id}) — Solution rejected. SLA timer reset${remainingStr ? ` (${remainingStr} remaining)` : ` (due ${deadlineStr})`}.`;
     channelId = 'helpdesk_hr_alerts';
   } else {
     title = 'Issue Resolved by Employee';

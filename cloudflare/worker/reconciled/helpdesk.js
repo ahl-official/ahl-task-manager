@@ -661,27 +661,19 @@ export async function routeHelpdesk(req, env, url, helpers) {
         const reason = String(d.reason || '').trim();
         assert(reason.length >= 3 && reason.length <= 1000, 'Rejection reason must be 3–1000 characters', 400);
 
-        const pausedAtMs = issue.sla_paused_at ? Date.parse(issue.sla_paused_at) : nowMs;
-        const pausedDelta = Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000));
-        const totalPaused = Math.max(0, Number(issue.sla_paused_seconds || 0)) + pausedDelta;
-        const resumedSla = computeSlaFields({
-          ...issue,
-          status: 'rejected',
-          sla_timer_state: 'running',
-          sla_paused_seconds: totalPaused,
-        }, nowMs);
-        const remainingOnResume = resumedSla.slaRemainingSeconds != null
-          ? resumedSla.slaRemainingSeconds
-          : (issue.sla_remaining_seconds != null ? Number(issue.sla_remaining_seconds) : 0);
+        const slaHours = Number(issue.sla_hours || PRIORITY_SLA_HOURS[issue.priority] || 24);
+        const resetRemainingSeconds = slaHours * 3600;
+        const resetDeadline = new Date(nowMs + resetRemainingSeconds * 1000).toISOString();
 
         await env.DB.batch([
           env.DB.prepare(
             `UPDATE helpdesk_issues
              SET status = 'rejected', rejection_reason = ?, rejected_at = ?,
-                 sla_timer_state = 'running', sla_resumed_at = ?, sla_paused_seconds = ?,
-                 sla_remaining_seconds = ?, push_rejected_status = 'pending', updated_at = ?
+                 resolution_deadline = ?, sla_timer_state = 'running', sla_resumed_at = ?,
+                 sla_paused_seconds = 0, sla_remaining_seconds = ?,
+                 push_rejected_status = 'pending', updated_at = ?
              WHERE id = ? AND status = 'solution_proposed'`,
-          ).bind(reason, now, now, totalPaused, remainingOnResume, now, issue.id),
+          ).bind(reason, now, resetDeadline, now, resetRemainingSeconds, now, issue.id),
           env.DB.prepare(
             `UPDATE tasks_current
              SET status = 'In Progress', completed_at = NULL, verified_at = NULL, updated_at = ?
@@ -690,7 +682,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
           env.DB.prepare(
             `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'REJECTED', ?, ?, 'solution_proposed', 'rejected', ?, ?)`,
-          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, `${reason} [SLA resumed at ${now}; total paused ${totalPaused}s]`, now),
+          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, `${reason} [SLA reset to ${slaHours}h at ${now}]`, now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
