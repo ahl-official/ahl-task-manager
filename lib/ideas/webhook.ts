@@ -143,7 +143,7 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
     if (!resolved) continue;
     const { person, rawDigits } = resolved;
     if (person.name && rawDigits) {
-      ideaText = ideaText.replace(new RegExp(`@${rawDigits}\\b`, 'g'), `@${person.name}`);
+      ideaText = ideaText.replace(new RegExp(`@${rawDigits}(?:@(?:lid|c\\.us|s\\.whatsapp\\.net))?\\b`, 'gi'), `@${person.name}`);
     }
     if (person.wa && seenWa.has(person.wa)) continue;
     if (person.wa) seenWa.add(person.wa);

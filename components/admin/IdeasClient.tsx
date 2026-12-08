@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Settings as SettingsIcon } from 'lucide-react';
+import { Loader2, Plus, Search, Settings as SettingsIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
@@ -54,8 +54,15 @@ export default function IdeasClient({
 }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [query, setQuery] = useState('');
   const [tab, setTab] = useState<(typeof TABS)[number]>('All');
   const [showSettings, setShowSettings] = useState(false);
+  const [showCreateIdea, setShowCreateIdea] = useState(false);
+  const [ideaDraft, setIdeaDraft] = useState('');
+  const [ideaDraftUids, setIdeaDraftUids] = useState<string[]>([]);
+  const [ideaDraftSearch, setIdeaDraftSearch] = useState('');
+  const [savingIdea, setSavingIdea] = useState(false);
   const [selectedPeople, setSelectedPeople] = useState<Record<string, number[]>>({});
   const [creatingIdeaId, setCreatingIdeaId] = useState<string | null>(null);
   const [assigningIdeaId, setAssigningIdeaId] = useState<string | null>(null);
@@ -65,24 +72,26 @@ export default function IdeasClient({
   const [deadRequestIdeaId, setDeadRequestIdeaId] = useState<string | null>(null);
   const [deadRemarkInput, setDeadRemarkInput] = useState('');
   const [savingDeadRequest, setSavingDeadRequest] = useState(false);
+  const [decidingIdeaId, setDecidingIdeaId] = useState<string | null>(null);
   const isIntern = role === 'intern';
 
   async function load() {
     setLoading(true);
+    setLoadError(false);
     try {
-      const qs = tab === 'All' ? '' : `?status=${encodeURIComponent(tab)}`;
-      const res = await fetch(`/api/ideas${qs}`);
+      const res = await fetch('/api/ideas');
       const data = await res.json();
       if (!data.success) throw new Error(data.error);
       setIdeas(data.data);
     } catch (err: any) {
+      setLoadError(true);
       toast.error(err.message || 'Failed to load ideas');
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab]);
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   async function patch(id: string, body: Record<string, unknown>) {
     const res = await fetch(`/api/ideas/${encodeURIComponent(id)}`, {
@@ -92,6 +101,27 @@ export default function IdeasClient({
     });
     const data = await res.json();
     if (!data.success) throw new Error(data.error);
+  }
+
+  async function createIdea() {
+    setSavingIdea(true);
+    try {
+      const res = await fetch('/api/ideas', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ content: ideaDraft.trim(), uids: ideaDraftUids }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not create idea');
+      toast.success(`Idea ${data.data.id} created`);
+      setShowCreateIdea(false);
+      setIdeaDraft('');
+      setIdeaDraftUids([]);
+      setIdeaDraftSearch('');
+      setTab('All');
+      await load();
+    } catch (err: any) { toast.error(err.message || 'Could not create idea'); }
+    finally { setSavingIdea(false); }
   }
 
   function handleReassign(idea: Idea) {
@@ -149,12 +179,15 @@ export default function IdeasClient({
   }
 
   async function handleDecideDead(idea: Idea, decision: 'approve' | 'reject') {
+    if (decidingIdeaId) return;
+    setDecidingIdeaId(idea.id);
     try {
       await patch(idea.id, { action: 'decide_dead', decision });
       window.dispatchEvent(new Event('idea-dead-pending-change'));
       toast.success(decision === 'approve' ? 'Marked Dead' : 'Dead request rejected');
-      load();
+      await load();
     } catch (err: any) { toast.error(err.message || 'Failed to decide'); }
+    finally { setDecidingIdeaId(null); }
   }
 
   function toggleSelectedPerson(ideaId: string, personIndex: number) {
@@ -206,9 +239,13 @@ export default function IdeasClient({
     }
   }
 
-  const rows = useMemo(() => isAdmin && tab === 'All'
-    ? [...ideas].sort((a, b) => Number(b.status === 'Dead Requested') - Number(a.status === 'Dead Requested'))
-    : ideas, [ideas, isAdmin, tab]);
+  const rows = useMemo(() => ideas
+    .filter(idea => tab === 'All' || idea.status === tab)
+    .filter(idea => !query.trim() || [idea.id, idea.content, idea.createdByName || '',
+      ...idea.people.flatMap(person => [person.name || '', person.department])]
+      .some(value => value.toLowerCase().includes(query.trim().toLowerCase())))
+    .sort((a, b) => (isAdmin ? Number(b.status === 'Dead Requested') - Number(a.status === 'Dead Requested') : 0)
+      || Date.parse(b.createdAt) - Date.parse(a.createdAt)), [ideas, isAdmin, query, tab]);
   const assigningIdea = ideas.find(idea => idea.id === assigningIdeaId);
   const deadRequestIdea = ideas.find(idea => idea.id === deadRequestIdeaId);
   const pendingDeadCount = isAdmin ? ideas.filter(idea => idea.status === 'Dead Requested').length : 0;
@@ -229,27 +266,82 @@ export default function IdeasClient({
           {TABS.map(t => (
             <button
               key={t}
+              type="button"
               onClick={() => setTab(t)}
-              className={cn('rounded-full px-3 py-1 text-xs font-medium border', tab === t ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200')}
+              aria-pressed={tab === t}
+              className={cn('rounded-full px-3 py-1.5 text-xs font-medium border transition-colors', tab === t ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50')}
             >
-              {t}
+              {t} <span className="ml-1 opacity-70">{t === 'All' ? ideas.length : ideas.filter(idea => idea.status === t).length}</span>
             </button>
           ))}
         </div>
-        {isAdmin && (
-          <button onClick={() => setShowSettings(s => !s)} className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
-            <SettingsIcon size={14} /> Settings
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button type="button" onClick={() => setShowSettings(s => !s)} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">
+              <SettingsIcon size={14} /> Settings
+            </button>
+          )}
+          <button type="button" onClick={() => setShowCreateIdea(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">
+            <Plus size={14} /> New idea
           </button>
-        )}
+        </div>
       </div>
 
       {showSettings && isAdmin && <IdeaSettingsPanel onClose={() => setShowSettings(false)} />}
+
+      <div className="relative max-w-xl">
+        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+        <input value={query} onChange={event => setQuery(event.target.value)}
+          placeholder="Search ideas, people, or departments" aria-label="Search ideas"
+          className="input !pl-9" />
+      </div>
 
       {isAdmin && tab === 'All' && pendingDeadCount > 0 && (
         <button type="button" onClick={() => setTab('Dead Requested')}
           className="w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-left text-sm font-medium text-amber-900">
           {pendingDeadCount} idea{pendingDeadCount === 1 ? '' : 's'} waiting for your Dead approval — review requests
         </button>
+      )}
+
+      {showCreateIdea && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Create idea">
+          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="text-lg font-semibold text-gray-900">New idea</h2>
+            <p className="mt-1 text-sm text-gray-500">Write the idea and choose who should see it.</p>
+            <label htmlFor="idea-draft" className="mt-4 block text-xs font-semibold text-gray-700">Idea</label>
+            <textarea id="idea-draft" value={ideaDraft} onChange={event => setIdeaDraft(event.target.value)}
+              maxLength={5000} rows={4} placeholder="What should the team consider or work on?"
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            <p className="mt-3 text-xs font-semibold text-gray-700">People to notify {isAdmin ? '(optional)' : '(select at least one)'}</p>
+            <input value={ideaDraftSearch} onChange={event => setIdeaDraftSearch(event.target.value)}
+              placeholder="Search people" aria-label="Search people for new idea"
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-1">
+              {users.filter(user => (isAdmin || user.department === myDepartment)
+                && `${user.name} ${user.department}`.toLowerCase().includes(ideaDraftSearch.toLowerCase())).map(user => (
+                <label key={user.uid} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-gray-50">
+                  <input type="checkbox" checked={ideaDraftUids.includes(user.uid)} disabled={savingIdea}
+                    onChange={() => setIdeaDraftUids(current => current.includes(user.uid)
+                      ? current.filter(uid => uid !== user.uid) : [...current, user.uid])} />
+                  <span>{user.name} <span className="text-gray-500">· {user.department}</span></span>
+                </label>
+              ))}
+              {!users.some(user => (isAdmin || user.department === myDepartment)
+                && `${user.name} ${user.department}`.toLowerCase().includes(ideaDraftSearch.toLowerCase())) && (
+                <p className="px-2 py-4 text-center text-sm text-gray-500">No people match your search.</p>
+              )}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCreateIdea(false)} disabled={savingIdea}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm">Cancel</button>
+              <button type="button" onClick={() => void createIdea()}
+                disabled={savingIdea || !ideaDraft.trim() || (!isAdmin && ideaDraftUids.length === 0)}
+                className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {savingIdea ? 'Creating…' : 'Create idea'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {assigningIdea && (
@@ -261,6 +353,7 @@ export default function IdeasClient({
               value={assignmentSearch}
               onChange={event => setAssignmentSearch(event.target.value)}
               placeholder="Search people or departments"
+              aria-label="Search people or departments"
               className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
             <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
@@ -276,6 +369,9 @@ export default function IdeasClient({
                   </label>
                 );
               })}
+              {!users.some(user => `${user.name} ${user.department}`.toLowerCase().includes(assignmentSearch.toLowerCase())) && (
+                <p className="px-2 py-4 text-center text-sm text-gray-500">No people match your search.</p>
+              )}
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" onClick={() => setAssigningIdeaId(null)} disabled={savingAssignment}
@@ -293,7 +389,7 @@ export default function IdeasClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Request Dead approval for ${deadRequestIdea.id}`}>
           <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
             <h2 className="text-base font-semibold text-gray-900">Request Dead approval</h2>
-            <p className="mt-1 text-sm text-gray-600">An admin will review {deadRequestIdea.id} and your reason before marking it Dead.</p>
+            <p className="mt-1 text-sm text-gray-600">An admin will review {deadRequestIdea.id} and your reason before closing it.</p>
             <textarea value={deadRemarkInput} onChange={event => setDeadRemarkInput(event.target.value)}
               placeholder="Why should this idea be marked Dead?" rows={4}
               className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
@@ -311,16 +407,23 @@ export default function IdeasClient({
 
       {loading ? (
         <div className="flex items-center justify-center py-16 text-gray-400"><Loader2 className="animate-spin" /></div>
+      ) : loadError ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-800">
+          <p>Ideas could not be loaded.</p>
+          <button type="button" onClick={() => void load()} className="mt-3 rounded-lg bg-white px-4 py-2 font-medium shadow-sm">Try again</button>
+        </div>
       ) : rows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-gray-200 py-16 text-center text-sm text-gray-400">No ideas here yet</div>
+        <div className="rounded-lg border border-dashed border-gray-200 py-16 text-center text-sm text-gray-500">
+          {query.trim() ? 'No ideas match your search.' : tab === 'All' ? 'No ideas here yet.' : `No ${tab.toLowerCase()} ideas here.`}
+        </div>
       ) : (
         <>
           {/* Mobile Card View */}
-          <div className="md:hidden space-y-3">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {rows.map(idea => {
               const anyTaskCreated = idea.people.some(p => p.taskCreated);
               return (
-                <div key={`m-${idea.id}`} className="card p-4 space-y-3 border border-gray-200 bg-white">
+                <div key={idea.id} className="card flex h-full flex-col gap-3 border border-gray-200 bg-white p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-semibold text-brand-600">{idea.id}</span>
                     <div className="flex items-center gap-2">
@@ -331,13 +434,13 @@ export default function IdeasClient({
 
                   <div>
                     <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{idea.content}</p>
-                    {(selectedPeople[idea.id] || []).length > 0 && <p className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task text: {ideaTaskDescription(idea.content, idea.people)}</p>}
+                    {(selectedPeople[idea.id] || []).length > 0 && <p className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task description: {ideaTaskDescription(idea.content, idea.people) || 'No text remains after removing mentions'}</p>}
                     {idea.createdByName && <p className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</p>}
                     {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</p>}
                   </div>
 
                   <div className="border-t border-gray-100 pt-2.5 space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Tagged People</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">People and tasks</p>
                     {idea.people.length === 0 ? (
                       <span className="inline-block text-xs text-gray-400">Unassigned</span>
                     ) : (
@@ -349,7 +452,7 @@ export default function IdeasClient({
                                 {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
                               </div>
                               <div className="text-[11px] text-gray-500">{p.department}</div>
-                              {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">→ {p.linkedTaskId}</div>}
+                              {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">Task created · {p.linkedTaskId}</div>}
                             </div>
                             {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
                               <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-green-700 shrink-0">
@@ -370,7 +473,7 @@ export default function IdeasClient({
                       <button
                         type="button"
                         onClick={() => handleCreateTasks(idea)}
-                        disabled={creatingIdeaId === idea.id}
+                        disabled={creatingIdeaId === idea.id || !ideaTaskDescription(idea.content, idea.people)}
                         className="w-full rounded-lg bg-green-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
                       >
                         {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
@@ -378,17 +481,17 @@ export default function IdeasClient({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2.5 text-xs">
+                  <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2.5 text-xs">
                     {(isAdmin || role === 'leader') && idea.status === 'Open' && (
-                      <button onClick={() => handleReassign(idea)} className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-medium text-brand-700">Reassign</button>
+                      <button type="button" onClick={() => handleReassign(idea)} className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-medium text-brand-700 hover:bg-brand-100">Edit people</button>
                     )}
                     {idea.status === 'Open' && !anyTaskCreated && (
-                      <button onClick={() => handleMarkDead(idea)} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800">Mark Dead</button>
+                      <button type="button" onClick={() => handleMarkDead(idea)} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-100">Request to close</button>
                     )}
                     {isAdmin && idea.status === 'Dead Requested' && (
                       <>
-                        <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 font-medium text-gray-800">Approve Dead</button>
-                        <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700">Reject request</button>
+                        <button type="button" onClick={() => handleDecideDead(idea, 'approve')} disabled={decidingIdeaId === idea.id} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 font-medium text-gray-800 disabled:opacity-50">Approve close</button>
+                        <button type="button" onClick={() => handleDecideDead(idea, 'reject')} disabled={decidingIdeaId === idea.id} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700 disabled:opacity-50">Keep open</button>
                       </>
                     )}
                   </div>
@@ -397,93 +500,6 @@ export default function IdeasClient({
             })}
           </div>
 
-          {/* Desktop Table View */}
-          <div className="hidden md:block card overflow-hidden p-0 border border-gray-200 bg-white shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-100 text-sm">
-                <thead className="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  <tr>
-                    <th className="px-4 py-3">Idea</th>
-                    <th className="px-4 py-3">Tagged people / departments</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Date</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
-                  {rows.map(idea => {
-                    const anyTaskCreated = idea.people.some(p => p.taskCreated);
-                    return (
-                      <tr key={idea.id} className="align-top hover:bg-gray-50/60 transition-colors">
-                        <td className="px-4 py-3.5 max-w-md">
-                          <div className="font-mono text-[11px] font-medium text-brand-600">{idea.id}</div>
-                          <div className="mt-0.5 whitespace-pre-wrap text-gray-900 font-medium">{idea.content}</div>
-                          {(selectedPeople[idea.id] || []).length > 0 && <div className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-xs text-green-900">Task text: {ideaTaskDescription(idea.content, idea.people)}</div>}
-                          {idea.createdByName && <div className="mt-1 text-[11px] text-gray-400">via WhatsApp — {idea.createdByName}</div>}
-                          {idea.deadRemark && <div className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</div>}
-                        </td>
-                        <td className="px-4 py-3.5 space-y-2">
-                          {idea.people.length === 0 && <span className="text-xs text-gray-400">Unassigned</span>}
-                          {idea.people.map((p, idx) => (
-                            <div key={idx} className="flex items-center gap-2 rounded-lg bg-gray-50/80 px-2.5 py-1.5">
-                              <div>
-                                <div className="font-medium text-gray-800">
-                                  {p.name ? `${p.name}${p.note ? ` (${p.note})` : ''}` : <span className="text-gray-400">Unassigned{p.wa ? ` (${p.wa})` : ''}</span>}
-                                </div>
-                                <div className="text-[11px] text-gray-500">{p.department}</div>
-                                {p.linkedTaskId && <div className="text-[11px] font-medium text-green-700">→ {p.linkedTaskId}</div>}
-                              </div>
-                              {!p.taskCreated && idea.status === 'Open' && canCreateTaskFor(p) && (
-                                <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-green-700">
-                                  <input
-                                    type="checkbox"
-                                    checked={(selectedPeople[idea.id] || []).includes(idx)}
-                                    onChange={() => toggleSelectedPerson(idea.id, idx)}
-                                    disabled={creatingIdeaId === idea.id}
-                                  />
-                                  Select
-                                </label>
-                              )}
-                            </div>
-                          ))}
-                          {!isIntern && idea.status === 'Open' && (selectedPeople[idea.id] || []).length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleCreateTasks(idea)}
-                              disabled={creatingIdeaId === idea.id}
-                              className="rounded-md bg-green-700 px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
-                            >
-                              {creatingIdeaId === idea.id ? 'Creating tasks…' : `Create ${selectedPeople[idea.id].length} task${selectedPeople[idea.id].length === 1 ? '' : 's'}`}
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className={cn('badge text-[10px]', STATUS_COLORS[idea.status])}>{idea.status}</span>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs text-gray-500 whitespace-nowrap">{formatDate(idea.createdAt)}</td>
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex flex-col items-end gap-1.5 text-xs">
-                            {(isAdmin || role === 'leader') && idea.status === 'Open' && (
-                              <button onClick={() => handleReassign(idea)} className="rounded-md border border-brand-200 bg-brand-50 px-2.5 py-1 font-medium text-brand-700 hover:bg-brand-100">Reassign</button>
-                            )}
-                            {idea.status === 'Open' && !anyTaskCreated && (
-                              <button onClick={() => handleMarkDead(idea)} className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100">Mark Dead</button>
-                            )}
-                            {isAdmin && idea.status === 'Dead Requested' && (
-                              <>
-                                <button onClick={() => handleDecideDead(idea, 'approve')} className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100">Approve Dead</button>
-                                <button onClick={() => handleDecideDead(idea, 'reject')} className="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50">Reject request</button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </>
       )}
     </div>

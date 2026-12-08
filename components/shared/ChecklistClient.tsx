@@ -246,8 +246,9 @@ export default function ChecklistClient({
   const currentPageIds = useMemo(() => new Set(pageRows.map(row => row.id)), [pageRows]);
   const visiblePageRows = useMemo(() => visibleRows.filter(row => currentPageIds.has(row.id)), [visibleRows, currentPageIds]);
   const today = indiaTodayKey();
-  const selectablePageRows = useMemo(() => visiblePageRows.filter(row => isAdmin ||
-    (row.canComplete && !row.dead && (!row.dueDate || row.dueDate.slice(0, 10) <= today))), [visiblePageRows, isAdmin, today]);
+  const canBatchComplete = (row: ChecklistRow) => !row.completed && !row.dead &&
+    (!row.dueDate || row.dueDate.slice(0, 10) <= today) && (isAdmin || row.canComplete);
+  const selectablePageRows = useMemo(() => visiblePageRows.filter(canBatchComplete), [visiblePageRows, isAdmin, today]);
   const selectedVisibleCount = useMemo(() => visibleRows.filter(row => selectedRowIds.has(row.id)).length, [visibleRows, selectedRowIds]);
   const completedCount = useMemo(() => visibleRows.filter(row => row.completed).length, [visibleRows]);
 
@@ -474,27 +475,30 @@ export default function ChecklistClient({
   async function handleBatchComplete() {
     const selectedRows = visibleRows.filter(row => selectedRowIds.has(row.id));
     const today = indiaTodayKey();
-    const eligibleRows = selectedRows.filter(row => !row.completed && !row.dead &&
-      (!row.dueDate || row.dueDate.slice(0, 10) <= today) && (isAdmin || row.canComplete));
+    const eligibleRows = selectedRows.filter(canBatchComplete);
     if (!eligibleRows.length) {
       toast.error('No selected checklist tasks can be completed');
       return;
     }
     setIsCompleting(true);
+    const completedByKey = new Map<string, any>();
+    const updateCompleted = (list: ChecklistRow[]) => list.map(row => {
+      const result = completedByKey.get(`${row.taskId}:${row.periodKey}`);
+      return result ? { ...row, completed: true, status: 'Completed' as const, completedAt: result.completedAt,
+        isOnTime: result.isOnTime, canComplete: false, canUncomplete: true } : row;
+    });
     try {
-      const res = await fetch('/api/checklist/batch-complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: eligibleRows.map(row => ({ templateId: row.taskId, periodKey: row.periodKey })) }),
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Failed to complete selected checklist tasks');
-      const completedByKey = new Map<string, any>((data.data?.completed || []).map((item: any) => [`${item.templateId}:${item.periodKey}`, item]));
-      const updateCompleted = (list: ChecklistRow[]) => list.map(row => {
-        const result = completedByKey.get(`${row.taskId}:${row.periodKey}`);
-        return result ? { ...row, completed: true, status: 'Completed' as const, completedAt: result.completedAt,
-          isOnTime: result.isOnTime, canComplete: false, canUncomplete: true } : row;
-      });
+      for (let offset = 0; offset < eligibleRows.length; offset += 25) {
+        const chunk = eligibleRows.slice(offset, offset + 25);
+        const res = await fetch('/api/checklist/batch-complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: chunk.map(row => ({ templateId: row.taskId, periodKey: row.periodKey })) }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to complete selected checklist tasks');
+        for (const item of data.data?.completed || []) completedByKey.set(`${item.templateId}:${item.periodKey}`, item);
+      }
       setRows(updateCompleted);
       setPageRows(updateCompleted);
       updateCacheRows(updateCompleted, category);
@@ -503,6 +507,13 @@ export default function ChecklistClient({
       if (completedByKey.size > 0) window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { category, status: 'Completed', count: completedByKey.size } }));
       toast.success(`${completedByKey.size} checklist task(s) marked complete`);
     } catch (err: any) {
+      if (completedByKey.size > 0) {
+        setRows(updateCompleted);
+        setPageRows(updateCompleted);
+        updateCacheRows(updateCompleted, category);
+        setSelectedRowIds(previous => new Set(Array.from(previous).filter(id => !eligibleRows.some(row => row.id === id && completedByKey.has(`${row.taskId}:${row.periodKey}`)))));
+        window.dispatchEvent(new CustomEvent('task-score-updated', { detail: { category, status: 'Completed', count: completedByKey.size } }));
+      }
       toast.error(err.message ?? 'Failed to complete selected checklist tasks');
     } finally {
       setIsCompleting(false);
@@ -1203,7 +1214,7 @@ export default function ChecklistClient({
               >
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="flex items-start gap-3 min-w-0 flex-1">
-                    {(isAdmin || (row.canComplete && !row.dead && (!row.dueDate || row.dueDate.slice(0, 10) <= today))) && (
+                    {canBatchComplete(row) && (
                       <div className="pt-0.5 shrink-0" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"

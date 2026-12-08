@@ -53,6 +53,7 @@ export default function RevisionsClient({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'resolved'>('pending');
   const [currentPage, setCurrentPage] = useState(1);
+  const [staleRevisionIds, setStaleRevisionIds] = useState<Set<string>>(new Set());
 
   // Tab counts
   const [pendingCount, setPendingCount] = useState<number>(() => {
@@ -123,6 +124,8 @@ export default function RevisionsClient({
         if (!json.success) throw new Error(json.error || 'Failed to fetch revisions');
 
         if (!cancelled) {
+          if (!debouncedSearch && statusFilter === 'pending' && json.pagination) setPendingCount(json.pagination.total);
+          if (!debouncedSearch && statusFilter === 'resolved' && json.pagination) setResolvedCount(json.pagination.total);
           if (Array.isArray(json.tasks) && json.tasks.length > 0) {
             setTaskMap(prev => {
               const next = { ...prev };
@@ -159,7 +162,8 @@ export default function RevisionsClient({
   }, [currentPage, statusFilter, debouncedSearch, cache]);
 
   // Items to render
-  const rawItems = currentCachedPage?.items ?? (currentPage === 1 && !debouncedSearch && statusFilter === 'pending' ? startRevisions : []);
+  const rawItems = (currentCachedPage?.items ?? (currentPage === 1 && !debouncedSearch && statusFilter === 'pending' ? startRevisions : []))
+    .filter(item => !staleRevisionIds.has(item.id));
 
   // Sort: Pending first (newest createdAt first), then Resolved (newest decidedAt || createdAt first)
   const displayItems = useMemo(() => {
@@ -260,7 +264,13 @@ export default function RevisionsClient({
         setTaskMap(previous => ({ ...previous, [taskId]: data.task }));
       }
     } catch (err: any) {
-      toast.error(err.message ?? 'Failed');
+      if (/already been decided|already decided/i.test(err.message || '')) {
+        setStaleRevisionIds(previous => new Set(previous).add(revisionId));
+        setCache({});
+        toast.info('This request was already decided. Refreshing the list.');
+      } else {
+        toast.error(err.message ?? 'Failed');
+      }
     } finally {
       setLoading(null);
     }

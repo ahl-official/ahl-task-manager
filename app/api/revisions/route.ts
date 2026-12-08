@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { waitUntil } from '@vercel/functions';
 import { getSession } from '@/lib/utils/auth';
 import {
   adminGetAllRevisions,
@@ -260,10 +261,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     // The Worker also enforces ownership and pending status atomically before changing D1.
-    await cfApi('/revisions', {
+    const decidedRevision = cfRevision(await cfApi('/revisions', {
       method: 'PATCH',
       body: JSON.stringify({ revisionId, taskId, decision, decidedBy: session.uid, decidedByName: session.name, actorRole: session.role }),
-    });
+    }));
 
     const timestamp = new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',
@@ -379,14 +380,14 @@ export async function PATCH(req: NextRequest) {
 
       const assigneeUser = await adminGetUserByUid(task.assignedTo).catch(() => null);
       if (!assigneeUser || assigneeUser.isActive !== false) {
-        await sendWhatsApp(
+        waitUntil(sendWhatsApp(
           task.assignedToWa,
           msgRevisionApproved({
             taskId:  task.taskId,
             newDate: formatDate(revision.requestedDate.toDate().toISOString()),
           }),
           taskId,
-        ).catch(()=>{});
+        ).catch(err => console.error('Revision approval WhatsApp notification failed:', err)));
       }
 
       await adminLog('REVISION_DECIDED_PORTAL', `Revision approved for ${taskId} by ${session.name}`, {
@@ -423,11 +424,11 @@ export async function PATCH(req: NextRequest) {
 
       const assigneeUser = await adminGetUserByUid(task.assignedTo).catch(() => null);
       if (!assigneeUser || assigneeUser.isActive !== false) {
-        await sendWhatsApp(
+        waitUntil(sendWhatsApp(
           task.assignedToWa,
           msgRevisionRejected({ taskId: task.taskId }),
           taskId,
-        ).catch(()=>{});
+        ).catch(err => console.error('Revision rejection WhatsApp notification failed:', err)));
       }
 
       await adminLog('REVISION_DECIDED_PORTAL', `Revision rejected for ${taskId} by ${session.name}`, {
@@ -440,7 +441,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: serializeRevision(revision),
+      data: serializeRevision(decidedRevision || revision),
       task: updatedTask ? serializeTask(updatedTask) : undefined,
     });
   } catch (err: any) {
