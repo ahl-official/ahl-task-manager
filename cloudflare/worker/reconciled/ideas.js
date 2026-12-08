@@ -194,6 +194,20 @@ export async function routeIdeas(req, env, url) {
         return json({ success: true });
       }
 
+      if (d.action === 'create_task_for_person') {
+        if (['Dead Requested', 'Dead'].includes(row.status)) return json({ success: false, error: 'Cannot create a task from a dead idea' }, { status: 409 });
+        if (!d.taskId) return json({ success: false, error: 'taskId is required' }, { status: 400 });
+        const idx = Number.isInteger(d.personIndex) ? d.personIndex : people.findIndex(p => p.uid && p.uid === d.personUid);
+        if (idx < 0 || idx >= people.length) return json({ success: false, error: 'Unknown person on this idea' }, { status: 400 });
+        if (people[idx].taskCreated) return json({ success: false, error: 'A task was already created for this person' }, { status: 409 });
+        const updated = [...people];
+        updated[idx] = { ...updated[idx], taskCreated: true, linkedTaskId: String(d.taskId) };
+        const result = await env.DB.prepare(`UPDATE ideas SET people_json = ?, updated_at = ? WHERE id = ? AND people_json = ?`)
+          .bind(JSON.stringify(updated), now, id, row.people_json).run();
+        if (!result.meta?.changes) return json({ success: false, error: 'Idea changed; refresh and try again' }, { status: 409 });
+        return json({ success: true });
+      }
+
       if (d.action === 'decide_dead') {
         if (row.status !== 'Dead Requested') return json({ success: false, error: 'No pending dead request on this idea' }, { status: 409 });
         const approved = d.decision === 'approve';
