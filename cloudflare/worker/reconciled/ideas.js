@@ -185,18 +185,21 @@ export async function routeIdeas(req, env, url) {
       }
 
       if (d.action === 'request_dead') {
+        if (row.status !== 'Open') return json({ success: false, error: 'Only open ideas can request Dead approval' }, { status: 409 });
         if (anyTaskCreated) return json({ success: false, error: 'A task has already been created from this idea' }, { status: 409 });
         if (!d.remark) return json({ success: false, error: 'A remark is required' }, { status: 400 });
-        await env.DB.prepare(`UPDATE ideas SET status = 'Dead Requested', dead_remark = ?, dead_requested_by = ?, updated_at = ? WHERE id = ?`)
-          .bind(String(d.remark), d.requestedBy || null, now, id).run();
+        const request = await env.DB.prepare(`UPDATE ideas SET status = 'Dead Requested', dead_remark = ?, dead_requested_by = ?, updated_at = ? WHERE id = ? AND status = 'Open' AND people_json = ?`)
+          .bind(String(d.remark), d.requestedBy || null, now, id, row.people_json).run();
+        if (!request.meta?.changes) return json({ success: false, error: 'Idea changed; refresh before requesting Dead approval' }, { status: 409 });
         return json({ success: true });
       }
 
       if (d.action === 'decide_dead') {
         if (row.status !== 'Dead Requested') return json({ success: false, error: 'No pending dead request on this idea' }, { status: 409 });
         const approved = d.decision === 'approve';
-        await env.DB.prepare(`UPDATE ideas SET status = ?, dead_decided_by = ?, updated_at = ? WHERE id = ?`)
+        const decision = await env.DB.prepare(`UPDATE ideas SET status = ?, dead_decided_by = ?, updated_at = ? WHERE id = ? AND status = 'Dead Requested'`)
           .bind(approved ? 'Dead' : 'Open', d.decidedBy || null, now, id).run();
+        if (!decision.meta?.changes) return json({ success: false, error: 'Dead request was already decided' }, { status: 409 });
         return json({ success: true });
       }
 

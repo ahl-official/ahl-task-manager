@@ -30,7 +30,7 @@ export function getDueBadge(endDate: string | null | undefined, status?: string)
     if (status && status !== 'Pending Accept' && status !== 'In Progress' && status !== 'Delay Requested' && status !== 'Overdue') {
       return { label: formatDate(endDate), color: STATUS_COLORS[status] || 'bg-gray-100 text-gray-600' };
     }
-    return { label: 'Overdue', color: 'bg-red-100 text-red-700' };
+    return { label: formatDate(endDate), color: 'bg-red-100 text-red-700' };
   }
   if (days === 0) return { label: 'Due Today', color: 'bg-orange-100 text-orange-700' };
   if (days === 1) return { label: 'Due Tomorrow', color: 'bg-yellow-100 text-yellow-700' };

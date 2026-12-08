@@ -6,7 +6,7 @@ export default async function AdminIdeasPage() {
   const [users, session] = await Promise.all([adminGetAllUsers(), getSession()]);
   const activeUsers = users
     .filter(u => u.isActive)
-    .map(u => ({ uid: u.uid, name: u.name, department: u.department }));
+    .map(u => ({ uid: u.uid, name: u.name, department: u.department, role: u.role }));
 
   return (
     <div className="p-6 space-y-6">
@@ -14,7 +14,7 @@ export default async function AdminIdeasPage() {
         <h1 className="text-xl font-semibold text-gray-900">Idea List</h1>
         <p className="text-sm text-gray-500 mt-0.5">Ideas captured from the WhatsApp group via /idea</p>
       </div>
-      <IdeasClient users={activeUsers} isAdmin role={session?.role} myDepartment={session?.department} />
+      <IdeasClient users={activeUsers} isAdmin role={session?.role} myDepartment={session?.department} currentUid={session?.uid} />
     </div>
   );
 }

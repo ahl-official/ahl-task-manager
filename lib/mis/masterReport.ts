@@ -1,6 +1,7 @@
 import { computeMisScoresForWeek, getReconciledScores } from '@/lib/mis/compute';
 import {
   computeG4,
+  creditedDone,
   emptyBucket,
   formatGapPercent,
   gapPercent,
@@ -69,7 +70,7 @@ function rollup(
     planned: bucket.planned,
     done: bucket.done,
     onTime: bucket.onTime,
-    gapPercent: gapPercent(bucket.done, bucket.planned),
+    gapPercent: gapPercent(creditedDone(bucket.done, bucket.onTime), bucket.planned),
     onTimeGapPercent: gapPercent(bucket.onTime, bucket.done),
   };
 }
@@ -104,7 +105,7 @@ function mergeDailyParameters(params: MisParameterRow[]): MisParameterRow[] {
       planned: dailyPlanned,
       done: dailyDone,
       onTime: dailyOnTime,
-      gapPercent: gapPercent(dailyDone, dailyPlanned),
+      gapPercent: gapPercent(creditedDone(dailyDone, dailyOnTime), dailyPlanned),
     });
   }
 
@@ -136,7 +137,7 @@ function ensureParameters(
     planned: delegationBucket.planned,
     done: delegationBucket.done,
     onTime: delegationBucket.onTime,
-    gapPercent: gapPercent(delegationBucket.done, delegationBucket.planned),
+    gapPercent: gapPercent(creditedDone(delegationBucket.done, delegationBucket.onTime), delegationBucket.planned),
   });
   parameters.push({
     id: 'fms',
@@ -146,7 +147,7 @@ function ensureParameters(
     planned: fms.planned,
     done: fms.done,
     onTime: fms.onTime,
-    gapPercent: gapPercent(fms.done, fms.planned),
+    gapPercent: gapPercent(creditedDone(fms.done, fms.onTime), fms.planned),
   });
   // silence unused when snapshot has no params — checklist totals still available via rollups
   void checklist;
@@ -249,7 +250,7 @@ export async function buildMisMasterReport(input: {
     nextWeekPlannedPercent: '',
     rollups,
     parameters: ensureParameters(person, checklist, delegationBucket, fms),
-    formula: 'ROUND(done/planned*100 - 100, 2)',
+    formula: 'ROUND((onTime + 0.5 * (done - onTime))/planned*100 - 100, 2)',
     sources: {
       checklist: 'Office / Salon / Weekly Master sheets (Checklist Scoring sources)',
       delegation: 'Cloudflare One Time (Delegation Scoring formula)',

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { waitUntil } from '@vercel/functions';
 import { getSession } from '@/lib/utils/auth';
 import {
   adminGetAllRevisions,
@@ -260,10 +261,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     // The Worker also enforces ownership and pending status atomically before changing D1.
-    await cfApi('/revisions', {
+    const decidedRevision = cfRevision(await cfApi('/revisions', {
       method: 'PATCH',
       body: JSON.stringify({ revisionId, taskId, decision, decidedBy: session.uid, decidedByName: session.name, actorRole: session.role }),
-    });
+    }));
 
     const timestamp = new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',
@@ -343,6 +344,11 @@ export async function PATCH(req: NextRequest) {
       }
     } else if (decision === 'approved') {
       const newEndDate = revision.requestedDate?.toDate().toISOString().slice(0, 10) || task.delayedDate?.toDate().toISOString().slice(0, 10);
+      const approvedStatus = ['Completed', 'Verified', 'Dead'].includes(task.status)
+        ? task.status
+        : task.status.startsWith('Shifted')
+          ? 'Shifted (In Progress)'
+          : 'In Progress';
       await cfApi(`/tasks/${encodeURIComponent(taskId)}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -350,7 +356,7 @@ export async function PATCH(req: NextRequest) {
           revisionStatus: 'accepted',
           delayedDate: null,
           delayReason: null,
-          status: task.status === 'Delay Requested' ? 'In Progress' : task.status,
+          status: approvedStatus,
         }),
       }).catch(err => console.error('Failed to apply approved revision in D1:', err));
       updateTaskInReadCache(taskId, {
@@ -358,7 +364,7 @@ export async function PATCH(req: NextRequest) {
         revisionStatus: 'accepted',
         delayedDate: null,
         delayReason: null,
-        status: task.status === 'Delay Requested' ? 'In Progress' : task.status,
+        status: approvedStatus,
       });
 
       try {
@@ -367,21 +373,21 @@ export async function PATCH(req: NextRequest) {
           revisionStatus: 'accepted',
           delayedDate: null,
           delayReason: null,
-          status: task.status === 'Delay Requested' ? 'In Progress' : task.status,
+          status: approvedStatus,
           updatedAt: new Date(),
         });
       } catch {}
 
       const assigneeUser = await adminGetUserByUid(task.assignedTo).catch(() => null);
       if (!assigneeUser || assigneeUser.isActive !== false) {
-        await sendWhatsApp(
+        waitUntil(sendWhatsApp(
           task.assignedToWa,
           msgRevisionApproved({
             taskId:  task.taskId,
             newDate: formatDate(revision.requestedDate.toDate().toISOString()),
           }),
           taskId,
-        ).catch(()=>{});
+        ).catch(err => console.error('Revision approval WhatsApp notification failed:', err)));
       }
 
       await adminLog('REVISION_DECIDED_PORTAL', `Revision approved for ${taskId} by ${session.name}`, {
@@ -418,11 +424,11 @@ export async function PATCH(req: NextRequest) {
 
       const assigneeUser = await adminGetUserByUid(task.assignedTo).catch(() => null);
       if (!assigneeUser || assigneeUser.isActive !== false) {
-        await sendWhatsApp(
+        waitUntil(sendWhatsApp(
           task.assignedToWa,
           msgRevisionRejected({ taskId: task.taskId }),
           taskId,
-        ).catch(()=>{});
+        ).catch(err => console.error('Revision rejection WhatsApp notification failed:', err)));
       }
 
       await adminLog('REVISION_DECIDED_PORTAL', `Revision rejected for ${taskId} by ${session.name}`, {
@@ -435,7 +441,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: serializeRevision(revision),
+      data: serializeRevision(decidedRevision || revision),
       task: updatedTask ? serializeTask(updatedTask) : undefined,
     });
   } catch (err: any) {

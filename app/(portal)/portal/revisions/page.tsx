@@ -13,10 +13,9 @@ export default async function PortalRevisionsPage() {
   const visibleForUid = session.role === 'leader' ? undefined : session.uid;
   const department = session.role === 'leader' ? session.department : undefined;
 
-  const [result, allUsers, pendingResult, resolvedResult] = await Promise.all([
-    adminGetPaginatedRevisions({ page: 1, limit: 50, visibleForUid, department }),
+  const [result, allUsers, resolvedResult] = await Promise.all([
+    adminGetPaginatedRevisions({ page: 1, limit: 50, status: 'pending', visibleForUid, department }),
     adminGetAllUsers(),
-    adminGetPaginatedRevisions({ page: 1, limit: 1, status: 'pending', visibleForUid, department }),
     adminGetPaginatedRevisions({ page: 1, limit: 1, status: 'resolved', visibleForUid, department }),
   ]);
   const allTasks = await adminGetTasksByIds(result.items.map(revision => revision.taskId));
@@ -30,19 +29,21 @@ export default async function PortalRevisionsPage() {
     decidedAt:     r.decidedAt?.toDate().toISOString() ?? null,
     createdAt:     r.createdAt?.toDate().toISOString() ?? null,
   }));
+  const pendingCount = result?.pagination?.total ?? serializedRevisions.length;
+  const resolvedCount = resolvedResult?.pagination?.total ?? 0;
 
   return (
-    <div className="p-6">
-      <div className="mb-6 pr-14">
+    <div className="p-4 sm:p-6">
+      <div className="mb-5 sm:mb-6">
         <h1 className="text-xl font-semibold text-gray-900">Revision Requests</h1>
-        <p className="mt-0.5 text-sm text-gray-500">{result.pagination.total} submitted or pending requests</p>
+        <p className="mt-0.5 text-sm text-gray-500">{pendingCount + resolvedCount} submitted or pending requests ({pendingCount} pending)</p>
       </div>
       <RevisionsClient
         initialRevisions={serializedRevisions}
         initialTasks={serializedTasks}
         initialPagination={result?.pagination || { page: 1, limit: 50, total: serializedRevisions.length, totalPages: 1, hasMore: false }}
-        initialPendingCount={pendingResult?.pagination?.total ?? 0}
-        initialResolvedCount={resolvedResult?.pagination?.total ?? 0}
+        initialPendingCount={pendingCount}
+        initialResolvedCount={resolvedCount}
         role="user"
         currentUid={session.uid}
       />

@@ -1,6 +1,6 @@
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { MisMonthlyPersonReport } from '@/lib/mis/types';
-import { formatAppsScriptPercent, gapPercent } from '@/lib/mis/sheetFormula';
+import { creditedDone, formatAppsScriptPercent, gapPercent } from '@/lib/mis/sheetFormula';
 import { checklistPdfBuckets } from '@/lib/mis/weeklyPdfData';
 
 /**
@@ -413,8 +413,8 @@ export async function buildWeeklyMisPdfAsync(
   const totalDone = score.done;
   const totalOnTime = score.onTime;
 
-  function calcGap(d: number, p: number): string {
-    const rounded = gapPercent(d, p);
+  function calcGap(d: number, p: number, onTime = d): string {
+    const rounded = gapPercent(creditedDone(d, onTime), p);
     if (rounded === null) return '';
     if (Math.abs(rounded) < 0.001) return '0%';
     return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(2)}%`;
@@ -580,7 +580,7 @@ export async function buildWeeklyMisPdfAsync(
     borderWidth: 1,
   });
 
-  const displayScore = gapPercent(totalOnTime, totalPlanned) ?? score.onTimeGapPercent ?? score.gapPercent;
+  const displayScore = gapPercent(creditedDone(totalDone, totalOnTime), totalPlanned) ?? score.gapPercent;
   const mainScoreStr = displayScore != null ? `${displayScore.toFixed(2)}%` : '0.00%';
   page.drawText(mainScoreStr, {
     x: rightBoxX + (mainScoreStr.length > 6 ? 12 : 24),
@@ -738,35 +738,35 @@ export async function buildWeeklyMisPdfAsync(
 
   // 1. PERSON SUMMARY BLOCK (White / Light)
   const onTimeScoreStr = score.onTimeGapPercent != null ? (typeof score.onTimeGapPercent === 'number' ? `${score.onTimeGapPercent.toFixed(2)}%` : String(score.onTimeGapPercent)) : calcGap(totalOnTime, totalDone);
-  drawDataRow(white, white, score.name, 'All work should be done', '% Work Not Done', '', totalPlanned, totalDone, calcGap(totalDone, totalPlanned), '', true);
+  drawDataRow(white, white, score.name, 'All work should be done', '% Work Not Done', '', totalPlanned, totalDone, calcGap(totalDone, totalPlanned, totalOnTime), '', true);
   drawDataRow(white, white, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', totalDone, totalOnTime, onTimeScoreStr, '', false);
 
   // 2. CHECKLIST TOTAL TASK BLOCK (Light Blue)
-  const clDoneGap = calcGap(checklistDone, checklistPlanned);
+  const clDoneGap = calcGap(checklistDone, checklistPlanned, checklistOnTime);
   const clOtGap = calcGap(checklistOnTime, checklistDone);
   drawDataRow(checklistBlue, checklistBlue, 'Checklist Total Task', 'All work should be done', '% Work Not Done', '', checklistPlanned, checklistDone, clDoneGap, '', true);
   drawDataRow(checklistBlue, checklistBlue, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', checklistDone, checklistOnTime, clOtGap, '', false);
 
   // 3. DAILY TASK BLOCK (Daily Blue)
-  const dDoneGap = calcGap(dailyDone, dailyPlanned);
+  const dDoneGap = calcGap(dailyDone, dailyPlanned, dailyOnTime);
   const dOtGap = calcGap(dailyOnTime, dailyDone);
   drawDataRow(dailyBlue, dailyBlue, 'Daily Task', 'All work should be done', '% Work Not Done', '', dailyPlanned, dailyDone, dDoneGap, '', true);
   drawDataRow(dailyBlue, dailyBlue, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', dailyDone, dailyOnTime, dOtGap, '', false);
 
   // 4. WEEKLY & MONTHLY TASK BLOCK (Weekly Blue)
-  const wDoneGap = calcGap(weeklyDone, weeklyPlanned);
+  const wDoneGap = calcGap(weeklyDone, weeklyPlanned, weeklyOnTime);
   const wOtGap = calcGap(weeklyOnTime, weeklyDone);
   drawDataRow(weeklyBlue, weeklyBlue, 'Weekly & Monthly Task', 'All work should be done', '% Work Not Done', '', weeklyPlanned, weeklyDone, wDoneGap, '', true);
   drawDataRow(weeklyBlue, weeklyBlue, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', weeklyDone, weeklyOnTime, wOtGap, '', false);
 
   // 5. DELEGATION TOTAL TASK BLOCK (Yellow)
-  const delDoneGap = calcGap(delegationDone, delegationPlanned);
+  const delDoneGap = calcGap(delegationDone, delegationPlanned, delegationOnTime);
   const delOtGap = calcGap(delegationOnTime, delegationDone);
   drawDataRow(yellowDelegation, yellowLight, 'Delegation Total Task', 'All work should be done', '% Work Not Done', '', delegationPlanned, delegationDone, delDoneGap, '', true);
   drawDataRow(yellowDelegation, yellowLight, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', delegationDone, delegationOnTime, delOtGap, '', false);
 
   // 6. FMS TOTAL TASK BLOCK (Pink)
-  const fmsDoneGap = calcGap(fmsDone, fmsPlanned);
+  const fmsDoneGap = calcGap(fmsDone, fmsPlanned, fmsOnTime);
   const fmsOtGap = calcGap(fmsOnTime, fmsDone);
   drawDataRow(pinkFms, pinkLight, 'FMS Total Task', 'All work should be done', '% Work Not Done', '', fmsPlanned, fmsDone, fmsDoneGap, '', true);
   drawDataRow(pinkFms, pinkLight, null, 'All work should be done\nOn-Time', '% Work Not Done\nOn-Time', '', fmsDone, fmsOnTime, fmsOtGap, '', false);

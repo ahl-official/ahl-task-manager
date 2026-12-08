@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { Bell, CheckCircle2, CheckSquare, Loader2, Square, X } from 'lucide-react';
+import Link from 'next/link';
+import { Bell, CheckCircle2, CheckSquare, Loader2, RefreshCw, Square, X } from 'lucide-react';
 import { cn, formatDateTime } from '@/lib/utils';
 import TaskModal from '@/components/shared/TaskModal';
 import { toast } from 'sonner';
@@ -23,6 +24,7 @@ export default function VerificationNotificationBell({
   const [loading, setLoading] = useState(false);
   const [batchVerifying, setBatchVerifying] = useState(false);
   const [items, setItems] = useState<TaskSerialized[]>([]);
+  const [pendingRevisionsCount, setPendingRevisionsCount] = useState<number>(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<TaskSerialized | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -37,6 +39,15 @@ export default function VerificationNotificationBell({
     setLoading(true);
     try {
       // Fetch every indexed page on demand, without a total queue-size cap.
+      const revPromise = fetch('/api/revisions?paginate=true&page=1&limit=1&status=pending', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(revData => {
+          if (revData?.success && typeof revData?.pagination?.total === 'number') {
+            setPendingRevisionsCount(revData.pagination.total);
+            window.dispatchEvent(new CustomEvent('revisions-pending-count', { detail: revData.pagination.total }));
+          }
+        })
+        .catch(() => {});
       const byId = new Map<string, TaskSerialized>();
       const seenCursors = new Set<string>();
       let cursor: string | null = null;
@@ -51,6 +62,7 @@ export default function VerificationNotificationBell({
         if (data.data.hasMore && (!cursor || seenCursors.has(cursor))) throw new Error('Invalid queue pagination');
         if (cursor) seenCursors.add(cursor);
       } while (cursor);
+      await revPromise;
       const pending = Array.from(byId.values())
         .filter(task =>
           task.status === 'Completed'
@@ -118,6 +130,15 @@ export default function VerificationNotificationBell({
     });
     setSelected(null);
   }
+
+  useEffect(() => {
+    const onRevCount = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === 'number') setPendingRevisionsCount(detail);
+    };
+    window.addEventListener('revisions-pending-count', onRevCount);
+    return () => window.removeEventListener('revisions-pending-count', onRevCount);
+  }, []);
 
   const count = items.length;
   const selectedCount = selectedIds.size;
@@ -234,6 +255,20 @@ export default function VerificationNotificationBell({
                 <X size={16} />
               </button>
             </div>
+
+            {pendingRevisionsCount > 0 && (
+              <Link
+                href={isAdmin ? '/admin/revisions' : '/portal/revisions'}
+                onClick={() => setOpen(false)}
+                className="flex items-center justify-between gap-2 border-b border-amber-100 bg-amber-50/70 px-4 py-2 text-xs font-medium text-amber-900 hover:bg-amber-50 transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw size={13} className="text-amber-600" />
+                  <span>{pendingRevisionsCount} pending revision request{pendingRevisionsCount === 1 ? '' : 's'}</span>
+                </span>
+                <span className="font-semibold text-amber-700">Review →</span>
+              </Link>
+            )}
 
             {/* Action Bar with Deselect / Select All and Verify buttons */}
             {count > 0 && (

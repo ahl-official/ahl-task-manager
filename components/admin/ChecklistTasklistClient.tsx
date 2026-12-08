@@ -842,12 +842,12 @@ export default function ChecklistTasklistClient({
       {selectedUser && (
         <>
           {/* Mode Switcher: Recurring Tasks (Default) vs One Time Tasks */}
-          <div className="inline-flex p-1 bg-gray-100 rounded-xl border border-gray-200">
+          <div className="flex w-full sm:inline-flex sm:w-auto p-1 bg-gray-100 rounded-xl border border-gray-200">
             <button
               type="button"
               onClick={() => handleSwitchMode('recurring')}
               className={cn(
-                'px-4 py-2 text-sm font-semibold rounded-lg transition',
+                'flex-1 sm:flex-initial px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition text-center',
                 mode === 'recurring'
                   ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-500 hover:text-gray-800',
@@ -859,7 +859,7 @@ export default function ChecklistTasklistClient({
               type="button"
               onClick={() => handleSwitchMode('oneTime')}
               className={cn(
-                'px-4 py-2 text-sm font-semibold rounded-lg transition',
+                'flex-1 sm:flex-initial px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition text-center',
                 mode === 'oneTime'
                   ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-500 hover:text-gray-800',
@@ -891,19 +891,19 @@ export default function ChecklistTasklistClient({
                         setRecurringPage(1);
                       }}
                       className={cn(
-                        'flex items-center justify-between p-4 rounded-2xl border text-left transition bg-white',
+                        'flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 sm:p-4 rounded-2xl border text-left transition bg-white',
                         active ? `${card.accent} shadow-xs` : 'border-gray-200 hover:border-gray-300 text-gray-700',
                       )}
                     >
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider opacity-75">
+                        <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider opacity-75">
                           {card.label}
                         </p>
-                        <p className="text-2xl font-bold mt-1">
+                        <p className="text-xl sm:text-2xl font-bold mt-0.5 sm:mt-1">
                           {loadingRecurring ? '—' : card.count}
                         </p>
                       </div>
-                      <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white/80 border border-current/20">
+                      <span className="self-start sm:self-auto text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded-full bg-white/80 border border-current/20">
                         {active ? 'Viewing' : 'Filter'}
                       </span>
                     </button>

@@ -28,23 +28,43 @@ async function resolveMentionToPhone(raw: string, waSession?: string): Promise<s
   const id = String(raw || '').trim();
   if (!id) return null;
   if (id.endsWith('@lid')) return resolveLidToPhone(id, waSession);
-  const digits = id.replace('@c.us', '').replace('@s.whatsapp.net', '').replace(/\D/g, '');
-  return digits || null;
+  if (id.endsWith('@c.us') || id.endsWith('@s.whatsapp.net')) {
+    const digits = id.replace('@c.us', '').replace('@s.whatsapp.net', '').replace(/\D/g, '');
+    return digits || null;
+  }
+  const digits = id.replace(/\D/g, '');
+  if (!digits) return null;
+  // Bare numeric token from text (e.g. "@168951329857550"): LIDs are typically 14+ digits;
+  // also fall back to LID lookup if direct phone lookup doesn't match any user.
+  if (digits.length >= 14) {
+    const fromLid = await resolveLidToPhone(`${digits}@lid`, waSession);
+    if (fromLid) return fromLid;
+  }
+  const directUser = await adminGetUserByWa(digits);
+  if (directUser) return digits;
+  return (await resolveLidToPhone(`${digits}@lid`, waSession)) || digits;
 }
 
 /** One tagged phone number → one idea "person" entry. Unknown/deactivated stays
  * Unassigned with the number shown — never guessed from a display name. */
-async function resolvePerson(mentionId: string, waSession?: string): Promise<IdeaPerson | null> {
+async function resolvePerson(mentionId: string, waSession?: string): Promise<{ person: IdeaPerson; rawDigits: string } | null> {
+  const rawDigits = String(mentionId || '').replace('@lid', '').replace('@c.us', '').replace('@s.whatsapp.net', '').replace(/\D/g, '');
   const phone = await resolveMentionToPhone(mentionId, waSession);
   if (!phone) return null;
   const user = await adminGetUserByWa(phone);
   if (user && user.isActive !== false) {
-    return { uid: user.uid, name: user.name, wa: phone, note: null, department: user.department || 'Unassigned' };
+    return {
+      rawDigits,
+      person: { uid: user.uid, name: user.name, wa: phone, note: null, department: user.department || 'Unassigned' },
+    };
   }
-  return { uid: null, name: null, wa: phone, note: user ? 'Inactive' : null, department: 'Unassigned' };
+  return {
+    rawDigits,
+    person: { uid: null, name: null, wa: phone, note: user ? 'Inactive' : null, department: 'Unassigned' },
+  };
 }
 
-const IDEA_COMMAND = /(?:^|\s)\/idea(?:\s|$)/i;
+const IDEA_COMMAND = /^\s*\/idea(?:\s|$)/i;
 
 export async function handleIdeaGroupMessage(params: { groupId: string; message: any; waSession?: string }): Promise<void> {
   const { groupId, message } = params;
@@ -81,23 +101,50 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
   const effectiveSession = settings.wahaSession || params.waSession;
 
   // Sender (actual author within the group, not the group's own id)
-  const rawAuthor = String(message.author ?? message.participant ?? message._data?.author ?? '').trim();
+  const rawAuthor = String(
+    message.author ??
+    message.participant ??
+    message._data?.author ??
+    message._data?.Info?.Sender ??
+    '',
+  ).trim();
   const createdByPhone = await resolveMentionToPhone(rawAuthor, effectiveSession);
   const createdByUser = createdByPhone ? await adminGetUserByWa(createdByPhone) : null;
 
-  // Every @mention becomes its own person on the idea — each sees it in their own
-  // department's Idea List, and each gets their own task created independently.
-  const mentionedIds: string[] = Array.isArray(message.mentionedIds)
-    ? message.mentionedIds
-    : Array.isArray(message._data?.mentionedJidList)
-      ? message._data.mentionedJidList
-      : [];
+  // Collect @mentions across WAHA engines (WEBJS, NOWEB, GOWS) + inline @digits fallback.
+  const rawMentionSources = [
+    message.mentionedIds,
+    message._data?.mentionedJidList,
+    message._data?.Message?.extendedTextMessage?.contextInfo?.mentionedJid,
+    message._data?.contextInfo?.mentionedJid,
+    message.contextInfo?.mentionedJid,
+  ];
+  const mentionedSet = new Set<string>();
+  for (const src of rawMentionSources) {
+    if (Array.isArray(src)) {
+      for (const item of src) {
+        const val = String(item || '').trim();
+        if (val) mentionedSet.add(val);
+      }
+    }
+  }
+  if (mentionedSet.size === 0) {
+    const inlineRe = /@(\d{10,20})\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = inlineRe.exec(fullText)) !== null) {
+      if (m[1]) mentionedSet.add(m[1]);
+    }
+  }
 
   const people: IdeaPerson[] = [];
   const seenWa = new Set<string>();
-  for (const mentionId of mentionedIds) {
-    const person = await resolvePerson(String(mentionId), effectiveSession);
-    if (!person) continue;
+  for (const mentionId of Array.from(mentionedSet)) {
+    const resolved = await resolvePerson(String(mentionId), effectiveSession);
+    if (!resolved) continue;
+    const { person, rawDigits } = resolved;
+    if (person.name && rawDigits) {
+      ideaText = ideaText.replace(new RegExp(`@${rawDigits}(?:@(?:lid|c\\.us|s\\.whatsapp\\.net))?\\b`, 'gi'), `@${person.name}`);
+    }
     if (person.wa && seenWa.has(person.wa)) continue;
     if (person.wa) seenWa.add(person.wa);
     people.push(person);

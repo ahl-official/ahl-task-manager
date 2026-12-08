@@ -670,6 +670,9 @@ function gapPercentCalc(done, planned) {
   return Math.round(value * 100) / 100;
 }
 __name(gapPercentCalc, "gapPercentCalc");
+function creditedDone(done, onTime) {
+  return onTime + Math.max(0, done - onTime) * 0.5;
+}
 function misWeekForDate(value) {
   if (!value) return null;
   const parsed = new Date(value);
@@ -687,13 +690,14 @@ async function refreshDelegationMisSnapshot(env, uid, targetWeek) {
   try {
     const week = targetWeek || currentMisWeekPeriod();
     const final = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,''),NULLIF(t.start_date,''),NULLIF(t.completed_at,'')),'+5 hours','+30 minutes')";
-    const first = "date(t.start_date,'+5 hours','+30 minutes')";
-    const revised = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,'')),'+5 hours','+30 minutes')";
-    const done = "t.status NOT IN ('Pending','Shifted')";
+    const completedIst = "date(NULLIF(t.completed_at,''),'+5 hours','+30 minutes')";
+    const dueIst = "date(NULLIF(t.end_date,''),'+5 hours','+30 minutes')";
+    const done = "t.status IN ('Completed','Verified','Shifted (Completed)','Shifted (Verified)')";
+    const late = `(NULLIF(t.delayed_date,'') IS NOT NULL OR (${completedIst} IS NOT NULL AND ${dueIst} IS NOT NULL AND ${completedIst}>${dueIst}))`;
     const row = await env.DB.prepare(
       `SELECT COALESCE(NULLIF(u.name,''),t.assigned_to_name) AS name,COALESCE(NULLIF(u.department,''),t.department) AS department,u.wa_number AS waNumber,
         COUNT(*) AS planned,SUM(CASE WHEN ${done} THEN 1 ELSE 0 END) AS done,
-        SUM(CASE WHEN ${done} AND NOT (t.status IN ('Completed','Verified') AND COALESCE(${first}<${revised},0)) THEN 1 ELSE 0 END) AS onTime
+        SUM(CASE WHEN ${done} AND NOT ${late} THEN 1 ELSE 0 END) AS onTime
        FROM tasks_current t LEFT JOIN users u ON u.uid=t.assigned_to
        WHERE t.assigned_to=? AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') AND ${final}>=? AND ${final}<=?
        GROUP BY t.assigned_to`
@@ -710,13 +714,13 @@ async function refreshDelegationMisSnapshot(env, uid, targetWeek) {
     const emptyBucket = { planned: 0, done: 0, onTime: 0 };
     const checklist = existing?.checklist_json ? JSON.parse(existing.checklist_json) : emptyBucket;
     if (Array.isArray(checklist.parameters)) checklist.parameters = checklist.parameters.map(param =>
-      param.id === 'delegation' ? { ...param, ...delegation, gapPercent: gapPercentCalc(delegation.done, delegation.planned) } : param);
+      param.id === 'delegation' ? { ...param, ...delegation, gapPercent: gapPercentCalc(creditedDone(delegation.done, delegation.onTime), delegation.planned) } : param);
     if (targetWeek && !targetWeek.isCurrent) checklist.correctedAt = nowIso();
     const fms = existing?.fms_json ? JSON.parse(existing.fms_json) : emptyBucket;
     const totalPlanned = checklist.planned + delegation.planned + fms.planned;
     const totalDone = checklist.done + delegation.done + fms.done;
     const totalOnTime = checklist.onTime + delegation.onTime + fms.onTime;
-    const gapPercent = gapPercentCalc(totalDone, totalPlanned);
+    const gapPercent = gapPercentCalc(creditedDone(totalDone, totalOnTime), totalPlanned);
     const onTimeGapPercent = gapPercentCalc(totalOnTime, totalDone);
     const now = nowIso();
     await env.DB.prepare(
@@ -803,7 +807,7 @@ async function refreshChecklistMisSnapshot(env, periodRow) {
             : null;
           if (!bucket) return param;
           for (const field of ['planned', 'done', 'onTime']) monthlyChecklist[field] += bucket[field];
-          return { ...param, ...bucket, gapPercent: gapPercentCalc(bucket.done, bucket.planned) };
+          return { ...param, ...bucket, gapPercent: gapPercentCalc(creditedDone(bucket.done, bucket.onTime), bucket.planned) };
         });
       } else {
         for (const category of ['daily', 'weekly', 'monthly']) {
@@ -821,7 +825,7 @@ async function refreshChecklistMisSnapshot(env, periodRow) {
         const planned = monthlyChecklist.planned + Number(delegation.planned || 0) + Number(fms.planned || 0);
         const done = monthlyChecklist.done + Number(delegation.done || 0) + Number(fms.done || 0);
         const onTime = monthlyChecklist.onTime + Number(delegation.onTime || 0) + Number(fms.onTime || 0);
-        const gap = gapPercentCalc(done, planned);
+        const gap = gapPercentCalc(creditedDone(done, onTime), planned);
         await env.DB.prepare(`UPDATE mis_monthly SET checklist_json=?,planned=?,done=?,on_time=?,gap_percent=?,gap_decimal=?,on_time_gap_percent=?,updated_at=? WHERE id=?`)
           .bind(JSON.stringify(monthlyChecklist), planned, done, onTime, gap, gap == null ? null : gap / 100,
             gapPercentCalc(onTime, done), nowIso(), monthly.id).run();
@@ -856,7 +860,7 @@ async function refreshChecklistMisSnapshot(env, periodRow) {
   const old = JSON.parse(existing.checklist_json || '{"planned":0,"done":0,"onTime":0}');
   if (Array.isArray(old.parameters)) checklist.parameters = old.parameters.map(param => {
     const bucket = byCategory[param.id];
-    return bucket ? { ...param, ...bucket, gapPercent: gapPercentCalc(bucket.done, bucket.planned) } : param;
+    return bucket ? { ...param, ...bucket, gapPercent: gapPercentCalc(creditedDone(bucket.done, bucket.onTime), bucket.planned) } : param;
   });
   if (checklist.planned === Number(old.planned || 0) && checklist.done === Number(old.done || 0) && checklist.onTime === Number(old.onTime || 0)
       && JSON.stringify(checklist.parameters || []) === JSON.stringify(old.parameters || [])) return;
@@ -866,7 +870,7 @@ async function refreshChecklistMisSnapshot(env, periodRow) {
   const planned = checklist.planned + Number(delegation.planned || 0) + Number(fms.planned || 0);
   const done = checklist.done + Number(delegation.done || 0) + Number(fms.done || 0);
   const onTime = checklist.onTime + Number(delegation.onTime || 0) + Number(fms.onTime || 0);
-  const gap = gapPercentCalc(done, planned);
+  const gap = gapPercentCalc(creditedDone(done, onTime), planned);
   await env.DB.prepare(`UPDATE mis_weekly SET checklist_json=?,planned=?,done=?,on_time=?,gap_percent=?,gap_decimal=?,on_time_gap_percent=?,updated_at=? WHERE id=?`)
     .bind(JSON.stringify(checklist), planned, done, onTime, gap, gap == null ? null : gap / 100, gapPercentCalc(onTime, done), nowIso(), existing.id).run();
 }
@@ -1068,7 +1072,7 @@ async function routeTasks(req, env, url) {
             `UPDATE scores
              SET tasks_assigned = tasks_assigned + 1,
                  monthly_score = CASE
-                   WHEN tasks_assigned + 1 > 0 THEN ROUND((on_time_count * 100.0) / (tasks_assigned + 1))
+                   WHEN tasks_assigned + 1 > 0 THEN MIN(100,MAX(0,ROUND(((on_time_count + 0.5 * late_count) * 100.0) / (tasks_assigned + 1))))
                    ELSE 0
                  END,
                  last_updated = ?
@@ -1251,10 +1255,10 @@ async function routeTasks(req, env, url) {
            SET tasks_completed = tasks_completed + 1,
                on_time_count = on_time_count + ?,
                late_count = late_count + ?,
-               monthly_score = CASE WHEN tasks_assigned > 0 THEN ROUND(((on_time_count + ?) * 100.0) / tasks_assigned) ELSE 0 END,
+               monthly_score = CASE WHEN tasks_assigned > 0 THEN MIN(100,MAX(0,ROUND(((on_time_count + ? + 0.5 * (late_count + ?)) * 100.0) / tasks_assigned))) ELSE 0 END,
                last_updated = ?
            WHERE uid = ?`
-        ).bind(onTime ? 1 : 0, onTime ? 0 : 1, onTime ? 1 : 0, now, existing.assigned_to).run().catch(() => {});
+        ).bind(onTime ? 1 : 0, onTime ? 0 : 1, onTime ? 1 : 0, onTime ? 0 : 1, now, existing.assigned_to).run().catch(() => {});
       }
       if (existing.assigned_to) affectedUsers.add(existing.assigned_to);
       changedTasks.push([existing, { ...existing, status: nextStatus, end_date: nextEndDate }]);
@@ -1397,7 +1401,7 @@ async function routeScores(req, env, url) {
            on_time_count = on_time_count + ?,
            late_count = late_count + ?,
            monthly_score = CASE
-             WHEN tasks_assigned + ? > 0 THEN ROUND(((on_time_count + ?) * 100.0) / (tasks_assigned + ?))
+             WHEN tasks_assigned + ? > 0 THEN MIN(100,MAX(0,ROUND(((on_time_count + ? + 0.5 * (late_count + ?)) * 100.0) / (tasks_assigned + ?))))
              ELSE 0
            END,
            last_updated = ?
@@ -1409,6 +1413,7 @@ async function routeScores(req, env, url) {
       counts.lateCount,
       counts.tasksAssigned,
       counts.onTimeCount,
+      counts.lateCount,
       counts.tasksAssigned,
       now,
       data.uid
@@ -3412,7 +3417,7 @@ async function routeRecurring(req, env, url) {
     const now = nowIso();
     const updates = rows.filter(row => !["Completed", "Verified"].includes(row.status));
     const completionValues = new Map();
-    const results = await env.DB.batch(updates.map(row => {
+    const statements = updates.map(row => {
       const due = String(row.due_date || row.period_key).slice(0, 10);
       const today = getIstDateParts().dateStr;
       const daysDiff = Math.round(((Date.parse(today + "T00:00:00Z") || 0) - (Date.parse(due + "T00:00:00Z") || 0)) / 86400000);
@@ -3420,7 +3425,8 @@ async function routeRecurring(req, env, url) {
       completionValues.set(String(row.id), { completedAt: row.completed_at || now, isOnTime: onTime === 1 });
       return env.DB.prepare("UPDATE recurring_period_rows SET status='Completed',completed_at=COALESCE(completed_at,?),is_on_time=?,updated_at=? WHERE id=? AND status NOT IN ('Completed','Verified') AND is_deleted=0")
         .bind(now, onTime, now, row.id);
-    }));
+    });
+    const results = statements.length ? await env.DB.batch(statements) : [];
     const changed = new Set(updates.filter((_, index) => Number(results[index]?.meta?.changes || 0) > 0).map(row => String(row.id)));
     const changedWeeks = new Map();
     for (const row of rows) if (changed.has(String(row.id))) {
@@ -3428,7 +3434,10 @@ async function routeRecurring(req, env, url) {
       // Include the current week too: it has no frozen weekly snapshot, but may have a saved monthly snapshot.
       if (week) changedWeeks.set(`${row.assigned_to || row.assigned_to_name}:${week.weekStart}`, row);
     }
-    for (const row of changedWeeks.values()) await refreshChecklistMisSnapshot(env, row);
+    for (const row of changedWeeks.values()) {
+      try { await refreshChecklistMisSnapshot(env, row); }
+      catch (error) { console.error('Checklist MIS refresh failed after batch completion:', error); }
+    }
     return json({ success: true, data: {
       completed: rows.map(row => ({ templateId: row.template_id, periodKey: row.period_key,
         completedAt: completionValues.get(String(row.id))?.completedAt || row.completed_at || now,
