@@ -89,16 +89,19 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
   const waMessageId = String(message.id?._serialized ?? message.id ?? message._data?.id?._serialized ?? '');
   if (!waMessageId) return;
 
+  // Every outbound WAHA call below (acks, error replies, reactions) must use this —
+  // not the raw params.waSession — so they go out through whichever session the
+  // feature is actually configured for, even if the webhook payload omits it.
+  const effectiveSession = settings.wahaSession || params.waSession;
+
   if (!ideaText) {
     await sendGroupText(
       groupId,
       '❌ Could not find any idea text — write it after /idea, or reply to a message with /idea.',
-      params.waSession,
+      effectiveSession,
     ).catch(() => {});
     return;
   }
-
-  const effectiveSession = settings.wahaSession || params.waSession;
 
   // Sender (actual author within the group, not the group's own id)
   const rawAuthor = String(
@@ -165,8 +168,8 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
 
   // Acknowledge quietly: react on the original message; only fall back to a
   // visible ✅ reply if the reaction itself fails.
-  const reacted = await sendReaction(waMessageId, '👍', params.waSession);
+  const reacted = await sendReaction(waMessageId, '👍', effectiveSession);
   if (!reacted) {
-    await sendGroupText(groupId, '✅', params.waSession).catch(() => {});
+    await sendGroupText(groupId, '✅', effectiveSession).catch(() => {});
   }
 }
