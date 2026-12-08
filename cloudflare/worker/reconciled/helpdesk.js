@@ -147,6 +147,8 @@ async function getActiveActor(env, uid) {
 }
 
 function isVoiceupAdmin(actor) {
+  const uid = String(actor?.uid || '').trim().toLowerCase();
+  if (uid === 'user-vinitt') return false;
   return String(actor?.role || '').toLowerCase() === 'admin';
 }
 
@@ -731,19 +733,13 @@ export async function routeHelpdesk(req, env, url, helpers) {
             'SELECT token FROM helpdesk_device_tokens WHERE uid = ?',
           ).bind(issueRow.reporter_uid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
-        } else if (event === 'issue_created') {
-          const targetUid = issueRow.assigned_hr_uid || SOLE_HR_RESOLVER_UID;
-          const tokenRows = await env.DB.prepare(
-            'SELECT token FROM helpdesk_device_tokens WHERE uid = ?',
-          ).bind(targetUid).all();
-          tokens = (tokenRows.results || []).map(r => r.token);
         } else {
           const hrUid = issueRow.assigned_hr_uid || SOLE_HR_RESOLVER_UID;
           const tokenRows = await env.DB.prepare(
             `SELECT DISTINCT dt.token
              FROM helpdesk_device_tokens dt
              JOIN users u ON u.uid = dt.uid
-             WHERE u.is_active = 1 AND (dt.uid = ? OR LOWER(u.role) = 'admin')`,
+             WHERE u.is_active = 1 AND (dt.uid = ? OR (LOWER(u.role) = 'admin' AND LOWER(u.uid) != 'user-vinitt'))`,
           ).bind(hrUid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
         }
