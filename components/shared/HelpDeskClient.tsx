@@ -410,8 +410,8 @@ export default function HelpDeskClient({ session }: Props) {
             className={isHr && !isAdmin ? 'shrink-0 text-amber-600' : 'shrink-0 text-slate-500'}
           />
           <p className="font-medium">
-            {isAdmin && !isHr ? 'HR SLA Policy: ' : ''}
-            Missed SLA deadlines incur a 3-point deduction per issue (max 20 points/month).
+            {isAdmin && !isHr ? 'HR Resolution Time Rule: ' : ''}
+            If HR misses the issue deadline, 3 points are deducted from HR&apos;s monthly score (max 20 pts/month). The timer pauses while the employee reviews a solution.
           </p>
         </div>
       )}
