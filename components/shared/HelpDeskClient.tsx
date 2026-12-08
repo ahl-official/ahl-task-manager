@@ -60,7 +60,7 @@ function formatCountdown(seconds: number): string {
 
 export default function HelpDeskClient({ session }: Props) {
   const role = session?.role || 'member';
-  const isActualAdmin = role === 'admin';
+  const isActualAdmin = role === 'admin' && session?.uid !== 'user-vinitt';
   const isLeader = role === 'leader';
   const userName = session?.name || 'Team Member';
   const department = session?.department || '';
