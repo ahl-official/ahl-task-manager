@@ -763,7 +763,20 @@ async function refreshDelegationForTaskChange(env, before, after) {
   for (const { uid, week } of targets.values()) await refreshDelegationMisSnapshot(env, uid, week);
 }
 __name(refreshDelegationForTaskChange, "refreshDelegationForTaskChange");
+// This is a best-effort cache refresh for the MIS monthly/weekly snapshot — never let
+// a failure here (malformed stored JSON, a transient D1 hiccup, etc.) bubble up and
+// fail the real action (completing a checklist item) that already committed before
+// this runs. A stale snapshot self-corrects on the next successful refresh; an
+// unhandled throw here previously surfaced as "Cloudflare API request failed" on an
+// action that had, in fact, already succeeded.
 async function refreshChecklistMisSnapshot(env, periodRow) {
+  try {
+    await refreshChecklistMisSnapshotInner(env, periodRow);
+  } catch (err) {
+    console.error('[refreshChecklistMisSnapshot] best-effort snapshot refresh failed:', err?.message || err);
+  }
+}
+async function refreshChecklistMisSnapshotInner(env, periodRow) {
   const uid = String(periodRow.assigned_to || "");
   const name = String(periodRow.assigned_to_name || "").trim();
   if (!uid && !name) return;
