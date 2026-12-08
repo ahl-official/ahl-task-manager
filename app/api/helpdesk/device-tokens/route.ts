@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cfApi, withVoiceupSession } from '@/lib/voiceup/api';
+import { cfApi, withVoiceupSession } from '@/lib/helpdesk/api';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   return withVoiceupSession(async session => {
     const body = await req.json().catch(() => ({}));
-    const data = await cfApi('/voiceup/device-tokens', {
+    const data = await cfApi('/helpdesk/device-tokens', {
       method: 'POST',
       body: JSON.stringify({
         actorUid: session.uid,
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   return withVoiceupSession(async session => {
     const body = await req.json().catch(() => ({}));
-    const data = await cfApi('/voiceup/device-tokens', {
+    const data = await cfApi('/helpdesk/device-tokens', {
       method: 'DELETE',
       body: JSON.stringify({
         actorUid: session.uid,

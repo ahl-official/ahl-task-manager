@@ -32,7 +32,7 @@ interface Props {
   session?: SessionUser | null;
 }
 
-interface VoiceupIssueView {
+interface HelpDeskIssueView {
   id: string;
   taskId?: string;
   title: string;
@@ -69,7 +69,7 @@ export default function HelpDeskClient({ session }: Props) {
   const isAdmin = isActualAdmin;
   const isHr = String(department || '').trim().toLowerCase() === 'hr' || session?.uid === 'user-amit';
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
-  const [voiceupIssues, setVoiceupIssues] = useState<VoiceupIssueView[]>([]);
+  const [helpdeskIssues, sethelpdeskIssues] = useState<HelpDeskIssueView[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -77,12 +77,12 @@ export default function HelpDeskClient({ session }: Props) {
     if (!session?.uid) return;
     let cancelled = false;
     setLoadingIssues(true);
-    const endpoint = isAdmin || isHr ? '/api/voiceup/issues/assigned' : '/api/voiceup/issues/my';
+    const endpoint = isAdmin || isHr ? '/api/helpdesk/issues/assigned' : '/api/helpdesk/issues/my';
     fetch(endpoint)
       .then(r => r.json())
       .then(payload => {
         if (!cancelled && payload?.success && Array.isArray(payload.data)) {
-          setVoiceupIssues(payload.data);
+          sethelpdeskIssues(payload.data);
         }
       })
       .catch(() => {})
@@ -416,13 +416,13 @@ export default function HelpDeskClient({ session }: Props) {
         </div>
       )}
 
-      {(loadingIssues || voiceupIssues.length > 0) && (
+      {(loadingIssues || helpdeskIssues.length > 0) && (
         <section className="card p-4 border border-gray-200 space-y-3" aria-label="Help Desk SLA Queue">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-gray-900">
               {isAdmin || isHr ? 'Assigned Help Desk Issues' : 'My Help Desk Issues'}
             </h2>
-            <span className="text-xs font-medium text-gray-500">{voiceupIssues.length} active/recent</span>
+            <span className="text-xs font-medium text-gray-500">{helpdeskIssues.length} active/recent</span>
           </div>
 
           {loadingIssues ? (
@@ -432,7 +432,7 @@ export default function HelpDeskClient({ session }: Props) {
             </div>
           ) : (
             <div className="space-y-2">
-              {voiceupIssues.slice(0, 10).map(issue => {
+              {helpdeskIssues.slice(0, 10).map(issue => {
                 const deadlineIso = issue.effectiveDeadline || issue.resolutionDeadline;
                 const liveRemaining =
                   issue.slaTimerState === 'paused'

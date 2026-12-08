@@ -39,7 +39,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
     claimed: boolean;
     issue: ClaimedPushIssue | null;
     tokens: string[];
-  }>(`/voiceup/issues/${encodeURIComponent(issueId)}/push-claim`, {
+  }>(`/helpdesk/issues/${encodeURIComponent(issueId)}/push-claim`, {
     method: 'POST',
     body: JSON.stringify({ event }),
   });
@@ -50,7 +50,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
 
   const tokens = Array.isArray(claim.tokens) ? claim.tokens.filter(Boolean) : [];
   if (tokens.length === 0) {
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/push-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/push-result`, {
       method: 'POST',
       body: JSON.stringify({ event, status: 'failed' }),
     }).catch(() => {});
@@ -61,23 +61,23 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
   const remainingStr = formatRemainingTime(claim.issue.slaRemainingSeconds);
   let title = '';
   let body = '';
-  let channelId = 'voiceup_updates';
+  let channelId = 'helpdesk_updates';
   if (event === 'issue_created') {
-    title = `New VoiceUp Issue (${claim.issue.priority})`;
+    title = `New HelpDesk Issue (${claim.issue.priority})`;
     body = `${claim.issue.title} · Due ${deadlineStr} · Warning: -3 score pts if not completed in SLA`;
-    channelId = 'voiceup_hr_alerts';
+    channelId = 'helpdesk_hr_alerts';
   } else if (event === 'solution_proposed') {
     title = 'HR Proposed a Resolution';
     body = `${claim.issue.title} — Tap to review and respond`;
-    channelId = 'voiceup_updates';
+    channelId = 'helpdesk_updates';
   } else if (event === 'issue_rejected') {
     title = `Resolution Rejected (${claim.issue.priority})`;
     body = `${claim.issue.title} (${claim.issue.taskId || claim.issue.id}) — Solution rejected. SLA timer resumed${remainingStr ? ` (${remainingStr} remaining)` : ` (due ${deadlineStr})`}.`;
-    channelId = 'voiceup_hr_alerts';
+    channelId = 'helpdesk_hr_alerts';
   } else {
     title = 'Issue Resolved by Employee';
     body = `${claim.issue.title} — Closed and verified`;
-    channelId = 'voiceup_hr_alerts';
+    channelId = 'helpdesk_hr_alerts';
   }
 
   try {
@@ -116,7 +116,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
     });
 
     const anySuccess = batch.successCount > 0;
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/push-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/push-result`, {
       method: 'POST',
       body: JSON.stringify({
         event,
@@ -128,7 +128,7 @@ export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEve
     return { claimed: true, sent: anySuccess, successCount: batch.successCount, failureCount: batch.failureCount };
   } catch (err) {
     console.error('[VoiceUp Push] FCM send error:', err);
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/push-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/push-result`, {
       method: 'POST',
       body: JSON.stringify({ event, status: 'failed' }),
     }).catch(() => {});

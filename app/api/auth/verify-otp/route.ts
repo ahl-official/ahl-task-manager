@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
         data: {
           user: {
             ...data.user,
-            isVoiceupAdmin: data.user.role === 'admin',
+            isHelpdeskAdmin: data.user.role === 'admin',
           },
         },
       });

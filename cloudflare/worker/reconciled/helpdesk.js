@@ -152,7 +152,7 @@ function isVoiceupAdmin(actor) {
 
 const HR_PENALTY_POINTS_PER_ISSUE = 3;
 const HR_PENALTY_MONTHLY_CAP = 20;
-const HR_PENALTY_ACTIVATION_KEY = 'voiceup_hr_penalty_activated_at';
+const HR_PENALTY_ACTIVATION_KEY = 'helpdesk_hr_penalty_activated_at';
 
 export function isEligibleHrForPenalty(user) {
   if (!user || user.is_active === 0 || user.is_active === false) return false;
@@ -174,7 +174,7 @@ export async function evaluateHrSlaPenalties(env, nowMs = Date.now()) {
   }
 
   const rowsRes = await env.DB.prepare(
-    `SELECT * FROM voiceup_issues
+    `SELECT * FROM helpdesk_issues
      WHERE status NOT IN ('resolved', 'accepted', 'deleted')
        AND sla_timer_state NOT IN ('paused', 'resolved', 'deleted')
        AND created_at >= ?`,
@@ -194,14 +194,14 @@ export async function evaluateHrSlaPenalties(env, nowMs = Date.now()) {
     if (!isEligibleHrForPenalty(hrUser)) continue;
 
     const existing = await env.DB.prepare(
-      'SELECT id FROM voiceup_hr_sla_penalties WHERE issue_id = ? LIMIT 1',
+      'SELECT id FROM helpdesk_hr_sla_penalties WHERE issue_id = ? LIMIT 1',
     ).bind(issue.id).first();
     if (existing) continue;
 
     const expiredAt = sla.effectiveDeadline || nowIso;
     const monthKey = String(expiredAt).slice(0, 7);
     const sumRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(penalty_points), 0) AS total_points FROM voiceup_hr_sla_penalties WHERE hr_uid = ? AND month_key = ? AND status = 'applied'",
+      "SELECT COALESCE(SUM(penalty_points), 0) AS total_points FROM helpdesk_hr_sla_penalties WHERE hr_uid = ? AND month_key = ? AND status = 'applied'",
     ).bind(hrUser.uid, monthKey).first();
     const currentPoints = Number(sumRow?.total_points || 0);
     const remainingCap = Math.max(0, HR_PENALTY_MONTHLY_CAP - currentPoints);
@@ -212,7 +212,7 @@ export async function evaluateHrSlaPenalties(env, nowMs = Date.now()) {
       : `Help Desk SLA expired (monthly ${HR_PENALTY_MONTHLY_CAP}-point cap reached)`;
 
     const ins = await env.DB.prepare(
-      `INSERT OR IGNORE INTO voiceup_hr_sla_penalties (
+      `INSERT OR IGNORE INTO helpdesk_hr_sla_penalties (
         id, issue_id, hr_uid, hr_name, original_deadline, effective_deadline,
         expired_at, penalty_points, month_key, reason, status, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -243,8 +243,8 @@ export async function getHrPenaltySummaryMap(env, monthKey) {
   const targetMonth = String(monthKey || new Date().toISOString().slice(0, 7)).slice(0, 7);
   const rowsRes = await env.DB.prepare(
     `SELECT p.*, i.title AS issue_title, i.priority AS issue_priority, i.task_id AS task_id
-     FROM voiceup_hr_sla_penalties p
-     LEFT JOIN voiceup_issues i ON i.id = p.issue_id
+     FROM helpdesk_hr_sla_penalties p
+     LEFT JOIN helpdesk_issues i ON i.id = p.issue_id
      WHERE p.month_key = ?
      ORDER BY p.created_at DESC`,
   ).bind(targetMonth).all();
@@ -285,12 +285,13 @@ export async function getHrPenaltySummaryMap(env, monthKey) {
   return map;
 }
 
-export async function routeVoiceup(req, env, url, helpers) {
-  const path = url.pathname;
-  if (!path.startsWith('/voiceup/')) return null;
+export async function routeHelpdesk(req, env, url, helpers) {
+  const rawPath = url.pathname;
+  if (!rawPath.startsWith('/helpdesk/') && !rawPath.startsWith('/helpdesk/')) return null;
+  const path = rawPath.replace(/^\/voiceup\//, '/helpdesk/');
 
   try {
-    if (path === '/voiceup/config' && req.method === 'GET') {
+    if (path === '/helpdesk/config' && req.method === 'GET') {
       const amit = await getSoleHrResolver(env);
       return json({
         configured: Boolean(amit),
@@ -300,14 +301,14 @@ export async function routeVoiceup(req, env, url, helpers) {
       });
     }
 
-    if (path === '/voiceup/config' && req.method === 'PUT') {
+    if (path === '/helpdesk/config' && req.method === 'PUT') {
       return json(
         `VoiceUp routes all issues solely to ${SOLE_HR_DISPLAY_NAME} (${SOLE_HR_RESOLVER_UID})`,
         409,
       );
     }
 
-    if (path === '/voiceup/issues' && req.method === 'POST') {
+    if (path === '/helpdesk/issues' && req.method === 'POST') {
       const d = await req.json();
       const actorUid = String(d.actorUid || '').trim();
       assert(actorUid, 'Authenticated user required', 401);
@@ -326,7 +327,7 @@ export async function routeVoiceup(req, env, url, helpers) {
 
       if (idempotencyKey) {
         const existingIssue = await env.DB.prepare(
-          'SELECT * FROM voiceup_issues WHERE reporter_uid = ? AND idempotency_key = ? LIMIT 1',
+          'SELECT * FROM helpdesk_issues WHERE reporter_uid = ? AND idempotency_key = ? LIMIT 1',
         ).bind(reporter.uid, idempotencyKey).first();
         if (existingIssue) {
           const existingTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(existingIssue.task_id).first();
@@ -369,7 +370,7 @@ export async function routeVoiceup(req, env, url, helpers) {
           priority, hrDept, resolutionDeadline.slice(0, 10), `[VOICEUP_ISSUE:${issueId}]`, t0, t0, t0, istDay, monthKey,
         ),
         env.DB.prepare(
-          `INSERT INTO voiceup_issues (
+          `INSERT INTO helpdesk_issues (
             id, reporter_uid, reporter_name, task_id, hr_manager_uid,
             assigned_hr_uid, assigned_hr_name, title, description, priority,
             sla_hours, resolution_deadline, sla_remaining_seconds, sla_paused_seconds,
@@ -384,25 +385,25 @@ export async function routeVoiceup(req, env, url, helpers) {
           slaHours, resolutionDeadline, slaHours * 3600, idempotencyKey, t0, t1,
         ),
         env.DB.prepare(
-          `INSERT INTO voiceup_issue_history (
+          `INSERT INTO helpdesk_issue_history (
             id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at
           ) VALUES (?, ?, 'CREATED', ?, ?, NULL, 'open', ?, ?)`,
         ).bind('vh_' + crypto.randomUUID(), issueId, reporter.uid, reporter.name, `Linked to ${taskId} · Priority: ${priority} (${slaHours}h SLA, due ${resolutionDeadline})`, t0),
         env.DB.prepare(
-          `INSERT INTO voiceup_issue_history (
+          `INSERT INTO helpdesk_issue_history (
             id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at
           ) VALUES (?, ?, 'AUTO_ASSIGNED', ?, ?, 'open', 'assigned', ?, ?)`,
         ).bind(
           'vh_' + crypto.randomUUID(),
           issueId,
           'system',
-          'VoiceUp Router',
+          'HelpDesk Router',
           `Automatically assigned to ${SOLE_HR_DISPLAY_NAME} (${amit.uid}) · SLA Penalty Warning: -${HR_PENALTY_POINTS_PER_ISSUE} score pts if not completed within ${slaHours}h SLA (max ${HR_PENALTY_MONTHLY_CAP} pts/month)`,
           t1,
         ),
         env.DB.prepare(
           'INSERT INTO logs (id, type, task_id, uid, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        ).bind('log_' + crypto.randomUUID(), 'TASK_CREATED', taskId, reporter.uid, `VoiceUp issue ${issueId} created (${taskId}) and auto-assigned to ${amit.uid}`, JSON.stringify({ voiceupIssueId: issueId }), t0),
+        ).bind('log_' + crypto.randomUUID(), 'TASK_CREATED', taskId, reporter.uid, `HelpDesk issue ${issueId} created (${taskId}) and auto-assigned to ${amit.uid}`, JSON.stringify({ voiceupIssueId: issueId }), t0),
         env.DB.prepare(
           `INSERT INTO task_counts_summary (assigned_to, department, status, count)
            VALUES (?, ?, 'In Progress', 1)
@@ -410,12 +411,12 @@ export async function routeVoiceup(req, env, url, helpers) {
         ).bind(amit.uid, hrDept),
       ]);
 
-      const issueRow = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(issueId).first();
+      const issueRow = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(issueId).first();
       const taskRow = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(taskId).first();
       return json({ issue: issueFromRow(issueRow), task: helpers.taskFromRow(taskRow), deduplicated: false }, 201);
     }
 
-    const notifyClaimMatch = path.match(/^\/voiceup\/issues\/([^/]+)\/notification-(claim|result)$/);
+    const notifyClaimMatch = path.match(/^\/helpdesk\/issues\/([^/]+)\/notification-(claim|result)$/);
     if (notifyClaimMatch && req.method === 'POST') {
       const id = decodeURIComponent(notifyClaimMatch[1]);
       const op = notifyClaimMatch[2];
@@ -425,7 +426,7 @@ export async function routeVoiceup(req, env, url, helpers) {
       if (op === 'claim') {
         const staleCutoff = new Date(Date.now() - 60_000).toISOString();
         const res = await env.DB.prepare(
-          `UPDATE voiceup_issues
+          `UPDATE helpdesk_issues
            SET wa_notification_status = 'sending',
                wa_notification_attempts = wa_notification_attempts + 1,
                updated_at = ?
@@ -435,7 +436,7 @@ export async function routeVoiceup(req, env, url, helpers) {
                OR (wa_notification_status = 'sending' AND updated_at < ?)
              )`,
         ).bind(now, id, staleCutoff).run();
-        const issueRow = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+        const issueRow = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
         assert(issueRow, 'Issue not found', 404);
         const taskRow = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issueRow.task_id).first();
         return json({
@@ -448,52 +449,52 @@ export async function routeVoiceup(req, env, url, helpers) {
       const nextStatus = d.status === 'sent' ? 'sent' : 'failed';
       const errText = d.error ? String(d.error).slice(0, 500) : null;
       await env.DB.prepare(
-        `UPDATE voiceup_issues
+        `UPDATE helpdesk_issues
          SET wa_notification_status = ?,
              wa_last_error = ?,
              wa_sent_at = CASE WHEN ? = 'sent' THEN ? ELSE wa_sent_at END,
              updated_at = ?
          WHERE id = ?`,
       ).bind(nextStatus, errText, nextStatus, now, now, id).run();
-      const issueRow = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+      const issueRow = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
       return json({ issue: issueFromRow(issueRow) });
     }
 
-    if (path === '/voiceup/issues/my' && req.method === 'GET') {
+    if (path === '/helpdesk/issues/my' && req.method === 'GET') {
       const uid = url.searchParams.get('uid') || '';
       assert(uid, 'uid required', 401);
       const rows = await env.DB.prepare(
-        "SELECT * FROM voiceup_issues WHERE reporter_uid = ? AND status != 'deleted' ORDER BY created_at DESC LIMIT 100",
+        "SELECT * FROM helpdesk_issues WHERE reporter_uid = ? AND status != 'deleted' ORDER BY created_at DESC LIMIT 100",
       ).bind(uid).all();
       return json((rows.results || []).map(issueFromRow));
     }
 
-    if (path === '/voiceup/issues/assigned' && req.method === 'GET') {
+    if (path === '/helpdesk/issues/assigned' && req.method === 'GET') {
       const uid = url.searchParams.get('uid') || '';
       const actor = await getActiveActor(env, uid);
       assert(actor, 'Unauthorized', 401);
       if (isVoiceupAdmin(actor)) {
         const rows = await env.DB.prepare(
-          "SELECT * FROM voiceup_issues WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 200",
+          "SELECT * FROM helpdesk_issues WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 200",
         ).all();
         return json((rows.results || []).map(issueFromRow));
       }
       if (actor.uid === SOLE_HR_RESOLVER_UID) {
         const rows = await env.DB.prepare(
-          "SELECT * FROM voiceup_issues WHERE assigned_hr_uid = ? AND status != 'deleted' ORDER BY created_at DESC LIMIT 200",
+          "SELECT * FROM helpdesk_issues WHERE assigned_hr_uid = ? AND status != 'deleted' ORDER BY created_at DESC LIMIT 200",
         ).bind(SOLE_HR_RESOLVER_UID).all();
         return json((rows.results || []).map(issueFromRow));
       }
       return json('Forbidden', 403);
     }
 
-    const detailMatch = path.match(/^\/voiceup\/issues\/([^/]+)$/);
+    const detailMatch = path.match(/^\/helpdesk\/issues\/([^/]+)$/);
     if (detailMatch && req.method === 'DELETE') {
       const id = decodeURIComponent(detailMatch[1]);
       const d = await req.json().catch(() => ({}));
       const actor = await getActiveActor(env, d.actorUid || url.searchParams.get('uid') || '');
       assert(actor, 'Unauthorized', 401);
-      const issue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+      const issue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
       assert(issue, 'Issue not found', 404);
       assert(issue.reporter_uid === actor.uid, 'Only the reporting employee can delete this issue', 403);
       assert(
@@ -505,12 +506,12 @@ export async function routeVoiceup(req, env, url, helpers) {
       const now = new Date().toISOString();
       const stmts = [
         env.DB.prepare(
-          `UPDATE voiceup_issues
+          `UPDATE helpdesk_issues
            SET status = 'deleted', deleted_at = ?, deleted_by = ?, updated_at = ?
            WHERE id = ? AND status IN ('open', 'assigned')`,
         ).bind(now, actor.uid, now, issue.id),
         env.DB.prepare(
-          `INSERT INTO voiceup_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
+          `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
            VALUES (?, ?, 'DELETED', ?, ?, ?, 'deleted', ?, ?)`,
         ).bind('vh_' + crypto.randomUUID(), issue.id, actor.uid, actor.name || actor.uid, issue.status, 'Soft-deleted by reporting employee', now),
       ];
@@ -523,7 +524,7 @@ export async function routeVoiceup(req, env, url, helpers) {
           ).bind(now, issue.task_id),
           env.DB.prepare(
             'INSERT INTO logs (id, type, task_id, uid, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          ).bind('log_' + crypto.randomUUID(), 'TASK_DELETED', issue.task_id, actor.uid, `VoiceUp issue ${issue.id} soft-deleted by ${actor.uid}; task ${issue.task_id} marked Dead`, JSON.stringify({ voiceupIssueId: issue.id }), now),
+          ).bind('log_' + crypto.randomUUID(), 'TASK_DELETED', issue.task_id, actor.uid, `HelpDesk issue ${issue.id} soft-deleted by ${actor.uid}; task ${issue.task_id} marked Dead`, JSON.stringify({ voiceupIssueId: issue.id }), now),
         );
       }
       await env.DB.batch(stmts);
@@ -531,7 +532,7 @@ export async function routeVoiceup(req, env, url, helpers) {
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
       }
-      const updatedIssue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(issue.id).first();
+      const updatedIssue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(issue.id).first();
       return json({ deleted: true, issue: issueFromRow(updatedIssue) });
     }
 
@@ -540,14 +541,14 @@ export async function routeVoiceup(req, env, url, helpers) {
       const uid = url.searchParams.get('uid') || '';
       const actor = await getActiveActor(env, uid);
       assert(actor, 'Unauthorized', 401);
-      const row = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+      const row = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
       assert(row, 'Issue not found', 404);
       const canAccess = isVoiceupAdmin(actor)
         || row.reporter_uid === actor.uid
         || row.assigned_hr_uid === actor.uid;
       assert(canAccess, 'Forbidden', 403);
       const historyRows = await env.DB.prepare(
-        'SELECT * FROM voiceup_issue_history WHERE issue_id = ? ORDER BY created_at ASC',
+        'SELECT * FROM helpdesk_issue_history WHERE issue_id = ? ORDER BY created_at ASC',
       ).bind(id).all();
       const taskRow = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(row.task_id).first();
       return json({
@@ -557,7 +558,7 @@ export async function routeVoiceup(req, env, url, helpers) {
       });
     }
 
-    const actionMatch = path.match(/^\/voiceup\/issues\/([^/]+)\/(assign|solution|accept|reject)$/);
+    const actionMatch = path.match(/^\/helpdesk\/issues\/([^/]+)\/(assign|solution|accept|reject)$/);
     if (actionMatch && req.method === 'POST') {
       const id = decodeURIComponent(actionMatch[1]);
       const action = actionMatch[2];
@@ -567,7 +568,7 @@ export async function routeVoiceup(req, env, url, helpers) {
       const actorUid = actor.uid;
       const actorName = actor.name || String(d.actorName || '').trim() || actorUid;
 
-      const issue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+      const issue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
       assert(issue, 'Issue not found', 404);
       const task = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
       assert(task, 'Linked task not found', 404);
@@ -577,7 +578,7 @@ export async function routeVoiceup(req, env, url, helpers) {
 
       if (action === 'assign') {
         return json(
-          `VoiceUp issues are automatically assigned solely to ${SOLE_HR_DISPLAY_NAME} (${SOLE_HR_RESOLVER_UID}) and cannot be reassigned`,
+          `HelpDesk issues are automatically assigned solely to ${SOLE_HR_DISPLAY_NAME} (${SOLE_HR_RESOLVER_UID}) and cannot be reassigned`,
           403,
         );
       }
@@ -587,7 +588,7 @@ export async function routeVoiceup(req, env, url, helpers) {
           || (actorUid === SOLE_HR_RESOLVER_UID && issue.assigned_hr_uid === SOLE_HR_RESOLVER_UID);
         assert(
           canResolve,
-          `Only VoiceUp Admin or ${SOLE_HR_DISPLAY_NAME} (${SOLE_HR_RESOLVER_UID}) can propose a resolution`,
+          `Only HelpDesk Admin or ${SOLE_HR_DISPLAY_NAME} (${SOLE_HR_RESOLVER_UID}) can propose a resolution`,
           403,
         );
         assert(['assigned', 'rejected'].includes(issue.status), 'Resolution can only be proposed for assigned or rejected issues', 409);
@@ -599,7 +600,7 @@ export async function routeVoiceup(req, env, url, helpers) {
 
         await env.DB.batch([
           env.DB.prepare(
-            `UPDATE voiceup_issues
+            `UPDATE helpdesk_issues
              SET status = 'solution_proposed', proposed_solution = ?, proposed_at = ?,
                  sla_timer_state = 'paused', sla_paused_at = ?, sla_remaining_seconds = ?,
                  push_solution_status = 'pending', updated_at = ?
@@ -611,13 +612,13 @@ export async function routeVoiceup(req, env, url, helpers) {
              WHERE task_id = ?`,
           ).bind(now, now, issue.task_id),
           env.DB.prepare(
-            `INSERT INTO voiceup_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
+            `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'SOLUTION_PROPOSED', ?, ?, ?, 'solution_proposed', ?, ?)`,
           ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, issue.status, `${solution} [SLA paused at ${now}; remaining ${remainingAtPause}s]`, now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
-        const updatedIssue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(issue.id).first();
+        const updatedIssue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(issue.id).first();
         return json({ issue: issueFromRow(updatedIssue), task: helpers.taskFromRow(updatedTask) });
       }
 
@@ -631,7 +632,7 @@ export async function routeVoiceup(req, env, url, helpers) {
 
         await env.DB.batch([
           env.DB.prepare(
-            `UPDATE voiceup_issues
+            `UPDATE helpdesk_issues
              SET status = 'resolved', accepted_at = ?, sla_timer_state = 'resolved',
                  sla_paused_seconds = ?, push_accepted_status = 'pending', updated_at = ?
              WHERE id = ? AND status = 'solution_proposed'`,
@@ -642,13 +643,13 @@ export async function routeVoiceup(req, env, url, helpers) {
              WHERE task_id = ?`,
           ).bind(now, now, issue.task_id),
           env.DB.prepare(
-            `INSERT INTO voiceup_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
+            `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'ACCEPTED', ?, ?, 'solution_proposed', 'resolved', ?, ?)`,
           ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, String(d.note || 'Accepted by reporter').trim(), now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
-        const updatedIssue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(issue.id).first();
+        const updatedIssue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(issue.id).first();
         return json({ issue: issueFromRow(updatedIssue), task: helpers.taskFromRow(updatedTask) });
       }
 
@@ -673,7 +674,7 @@ export async function routeVoiceup(req, env, url, helpers) {
 
         await env.DB.batch([
           env.DB.prepare(
-            `UPDATE voiceup_issues
+            `UPDATE helpdesk_issues
              SET status = 'rejected', rejection_reason = ?, rejected_at = ?,
                  sla_timer_state = 'running', sla_resumed_at = ?, sla_paused_seconds = ?,
                  sla_remaining_seconds = ?, push_rejected_status = 'pending', updated_at = ?
@@ -685,18 +686,18 @@ export async function routeVoiceup(req, env, url, helpers) {
              WHERE task_id = ?`,
           ).bind(now, issue.task_id),
           env.DB.prepare(
-            `INSERT INTO voiceup_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
+            `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'REJECTED', ?, ?, 'solution_proposed', 'rejected', ?, ?)`,
           ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, `${reason} [SLA resumed at ${now}; total paused ${totalPaused}s]`, now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
-        const updatedIssue = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(issue.id).first();
+        const updatedIssue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(issue.id).first();
         return json({ issue: issueFromRow(updatedIssue), task: helpers.taskFromRow(updatedTask) });
       }
     }
 
-    const pushMatch = path.match(/^\/voiceup\/issues\/([^/]+)\/push-(claim|result)$/);
+    const pushMatch = path.match(/^\/helpdesk\/issues\/([^/]+)\/push-(claim|result)$/);
     if (pushMatch && req.method === 'POST') {
       const id = decodeURIComponent(pushMatch[1]);
       const op = pushMatch[2];
@@ -713,11 +714,11 @@ export async function routeVoiceup(req, env, url, helpers) {
 
       if (op === 'claim') {
         const res = await env.DB.prepare(
-          `UPDATE voiceup_issues
+          `UPDATE helpdesk_issues
            SET ${col} = 'sending', updated_at = ?
            WHERE id = ? AND ${col} = 'pending'`,
         ).bind(now, id).run();
-        const issueRow = await env.DB.prepare('SELECT * FROM voiceup_issues WHERE id = ?').bind(id).first();
+        const issueRow = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
         assert(issueRow, 'Issue not found', 404);
         const claimed = Number(res?.meta?.changes || 0) > 0;
         if (!claimed) {
@@ -727,20 +728,20 @@ export async function routeVoiceup(req, env, url, helpers) {
         let tokens = [];
         if (event === 'solution_proposed') {
           const tokenRows = await env.DB.prepare(
-            'SELECT token FROM voiceup_device_tokens WHERE uid = ?',
+            'SELECT token FROM helpdesk_device_tokens WHERE uid = ?',
           ).bind(issueRow.reporter_uid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
         } else if (event === 'issue_created') {
           const targetUid = issueRow.assigned_hr_uid || SOLE_HR_RESOLVER_UID;
           const tokenRows = await env.DB.prepare(
-            'SELECT token FROM voiceup_device_tokens WHERE uid = ?',
+            'SELECT token FROM helpdesk_device_tokens WHERE uid = ?',
           ).bind(targetUid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
         } else {
           const hrUid = issueRow.assigned_hr_uid || SOLE_HR_RESOLVER_UID;
           const tokenRows = await env.DB.prepare(
             `SELECT DISTINCT dt.token
-             FROM voiceup_device_tokens dt
+             FROM helpdesk_device_tokens dt
              JOIN users u ON u.uid = dt.uid
              WHERE u.is_active = 1 AND (dt.uid = ? OR LOWER(u.role) = 'admin')`,
           ).bind(hrUid).all();
@@ -756,17 +757,17 @@ export async function routeVoiceup(req, env, url, helpers) {
 
       const nextStatus = d.status === 'sent' ? 'sent' : 'failed';
       await env.DB.prepare(
-        `UPDATE voiceup_issues SET ${col} = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE helpdesk_issues SET ${col} = ?, updated_at = ? WHERE id = ?`,
       ).bind(nextStatus, now, id).run();
       if (Array.isArray(d.invalidTokens) && d.invalidTokens.length > 0) {
         for (const badToken of d.invalidTokens) {
-          await env.DB.prepare('DELETE FROM voiceup_device_tokens WHERE token = ?').bind(String(badToken)).run().catch(() => {});
+          await env.DB.prepare('DELETE FROM helpdesk_device_tokens WHERE token = ?').bind(String(badToken)).run().catch(() => {});
         }
       }
       return json({ ok: true, status: nextStatus });
     }
 
-    if (path === '/voiceup/device-tokens' && req.method === 'POST') {
+    if (path === '/helpdesk/device-tokens' && req.method === 'POST') {
       const d = await req.json().catch(() => ({}));
       const actor = await getActiveActor(env, d.actorUid);
       assert(actor, 'Unauthorized', 401);
@@ -775,38 +776,38 @@ export async function routeVoiceup(req, env, url, helpers) {
       const platform = String(d.platform || 'android').trim().slice(0, 32) || 'android';
       const now = new Date().toISOString();
       await env.DB.prepare(
-        `INSERT INTO voiceup_device_tokens (id, uid, token, platform, created_at, updated_at)
+        `INSERT INTO helpdesk_device_tokens (id, uid, token, platform, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET uid = excluded.uid, platform = excluded.platform, updated_at = excluded.updated_at`,
       ).bind('dt_' + crypto.randomUUID(), actor.uid, token, platform, now, now).run();
       return json({ registered: true, uid: actor.uid });
     }
 
-    if (path === '/voiceup/device-tokens' && req.method === 'DELETE') {
+    if (path === '/helpdesk/device-tokens' && req.method === 'DELETE') {
       const d = await req.json().catch(() => ({}));
       const actor = await getActiveActor(env, d.actorUid);
       assert(actor, 'Unauthorized', 401);
       const token = String(d.token || '').trim();
       if (token) {
         await env.DB.prepare(
-          'DELETE FROM voiceup_device_tokens WHERE uid = ? AND token = ?',
+          'DELETE FROM helpdesk_device_tokens WHERE uid = ? AND token = ?',
         ).bind(actor.uid, token).run();
       } else {
         await env.DB.prepare(
-          'DELETE FROM voiceup_device_tokens WHERE uid = ?',
+          'DELETE FROM helpdesk_device_tokens WHERE uid = ?',
         ).bind(actor.uid).run();
       }
       return json({ removed: true });
     }
 
-    if (path === '/voiceup/penalties/evaluate' && req.method === 'POST') {
+    if (path === '/helpdesk/penalties/evaluate' && req.method === 'POST') {
       const d = await req.json().catch(() => ({}));
       const nowMs = typeof d.nowMs === 'number' ? d.nowMs : Date.now();
       const result = await evaluateHrSlaPenalties(env, nowMs);
       return json(result);
     }
 
-    if (path === '/voiceup/penalties' && req.method === 'GET') {
+    if (path === '/helpdesk/penalties' && req.method === 'GET') {
       const uid = url.searchParams.get('uid') || '';
       const monthKey = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
       const actor = await getActiveActor(env, uid);
@@ -825,6 +826,6 @@ export async function routeVoiceup(req, env, url, helpers) {
 
     return json('Not found', 404);
   } catch (error) {
-    return json(error.message || 'VoiceUp operation failed', error.status || 500);
+    return json(error.message || 'HelpDesk operation failed', error.status || 500);
   }
 }

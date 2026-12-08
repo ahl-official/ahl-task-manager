@@ -109,3 +109,4 @@ scripts/
 !cloudflare/d1_migrations/zzz_task_mis_effective_date_index.sql
 !cloudflare/d1_migrations/zzz_member_tasks_keyset_indexes.sql
 *.mjs
+!cloudflare/d1_migrations/helpdesk_rename_from_voiceup.sql

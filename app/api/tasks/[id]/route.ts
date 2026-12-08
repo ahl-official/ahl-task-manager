@@ -50,7 +50,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   try {
     const isVoiceUpTask = String(task.notes || '').includes('[VOICEUP_ISSUE:');
     if (isVoiceUpTask && ['complete', 'verify', 'uncomplete', 'dead'].includes(action)) {
-      return NextResponse.json({ success: false, error: 'VoiceUp-linked tasks must be resolved and accepted in VoiceUp' }, { status: 409 });
+      return NextResponse.json({ success: false, error: 'HelpDesk-linked tasks must be resolved and accepted in HelpDesk' }, { status: 409 });
     }
     if (action === 'uncomplete' && (task.category === 'One Time' || !task.category)) {
       return NextResponse.json({ success: false, error: 'Undo completion is only allowed for recurring tasks, not one-time tasks' }, { status: 400 });

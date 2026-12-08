@@ -19,7 +19,7 @@ export async function dispatchVoiceupAssignmentNotification(issueId: string) {
     const reason = allWhatsAppDisabled()
       ? 'All WhatsApp sending disabled (DISABLE_ALL_WHATSAPP)'
       : 'VoiceUp WhatsApp notifications disabled (DISABLE_VOICEUP_WHATSAPP)';
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/notification-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/notification-result`, {
       method: 'POST',
       body: JSON.stringify({ status: 'failed', error: reason }),
     }).catch(() => {});
@@ -29,7 +29,7 @@ export async function dispatchVoiceupAssignmentNotification(issueId: string) {
   const claim = await cfApi<{
     claimed: boolean;
     task: VoiceupNotificationTask | null;
-  }>(`/voiceup/issues/${encodeURIComponent(issueId)}/notification-claim`, {
+  }>(`/helpdesk/issues/${encodeURIComponent(issueId)}/notification-claim`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
@@ -56,7 +56,7 @@ export async function dispatchVoiceupAssignmentNotification(issueId: string) {
       { recipientUid: claim.task.assignedTo },
     );
 
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/notification-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/notification-result`, {
       method: 'POST',
       body: JSON.stringify({
         status: waRes.ok ? 'sent' : 'failed',
@@ -67,7 +67,7 @@ export async function dispatchVoiceupAssignmentNotification(issueId: string) {
     return { claimed: true, sent: waRes.ok, error: waRes.error || null };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'WAHA send error';
-    await cfApi(`/voiceup/issues/${encodeURIComponent(issueId)}/notification-result`, {
+    await cfApi(`/helpdesk/issues/${encodeURIComponent(issueId)}/notification-result`, {
       method: 'POST',
       body: JSON.stringify({ status: 'failed', error: message }),
     }).catch(() => {});

@@ -156,8 +156,8 @@ export async function routeLifecycle(req,env,url,h){
     const action=d.action,admin=d.actorRole==='admin',own=task.assigned_to===d.actorUid,checker=task.handoff_uid===d.actorUid||shiftMeta(task).shiftedByUid===d.actorUid;
     assert(['complete','uncomplete','verify'].includes(action),'Unknown lifecycle action');assert(admin||(action==='verify'?checker:own),'Forbidden',403);
     assert(!legacyChild(task),'Update the shifted child task instead',409);
-    const voiceupIssue=await env.DB.prepare('SELECT id FROM voiceup_issues WHERE task_id=? LIMIT 1').bind(task.task_id).first().catch(()=>null);
-    assert(!voiceupIssue,'VoiceUp-linked tasks must be resolved and accepted in VoiceUp',409);
+    const voiceupIssue=await env.DB.prepare('SELECT id FROM helpdesk_issues WHERE task_id=? LIMIT 1').bind(task.task_id).first().catch(()=>null);
+    assert(!voiceupIssue,'HelpDesk-linked tasks must be resolved and accepted in HelpDesk',409);
     const done=['Completed','Verified'].includes(task.status);
     if(action==='complete'&&done||action==='verify'&&task.status==='Verified')return response(h.taskFromRow(task));
     assert(action!=='verify'||task.status==='Completed','Complete task before verifying',409);assert(action!=='uncomplete'||done,'Only completed tasks can be undone',409);
@@ -195,7 +195,7 @@ export async function routeLifecycle(req,env,url,h){
     const tasksRes=await env.DB.prepare(`SELECT * FROM tasks_current WHERE task_id IN (${placeholders})`).bind(...taskIds).all();
     const voiceupBlocked=new Set();
     try{
-      const vuRes=await env.DB.prepare(`SELECT task_id FROM voiceup_issues WHERE task_id IN (${placeholders}) AND status != 'accepted'`).bind(...taskIds).all();
+      const vuRes=await env.DB.prepare(`SELECT task_id FROM helpdesk_issues WHERE task_id IN (${placeholders}) AND status != 'accepted'`).bind(...taskIds).all();
       for(const r of vuRes.results||[])voiceupBlocked.add(r.task_id);
     }catch{}
     const tasks=tasksRes.results||[];

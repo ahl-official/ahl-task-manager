@@ -25,7 +25,7 @@ export async function pendingVerification(env, url, mapTask) {
     try {
       const ids = rows.map(r => r.task_id);
       const vuRes = await env.DB.prepare(
-        `SELECT task_id FROM voiceup_issues WHERE task_id IN (${ids.map(() => '?').join(',')}) AND status != 'accepted'`,
+        `SELECT task_id FROM helpdesk_issues WHERE task_id IN (${ids.map(() => '?').join(',')}) AND status != 'accepted'`,
       ).bind(...ids).all();
       const blocked = new Set((vuRes.results || []).map(r => r.task_id));
       if (blocked.size > 0) rows = rows.filter(r => !blocked.has(r.task_id));

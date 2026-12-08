@@ -13,7 +13,7 @@ export async function GET() {
     data: {
       user: {
         ...session,
-        isVoiceupAdmin: session.role === 'admin',
+        isHelpdeskAdmin: session.role === 'admin',
       },
     },
   });

@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cfApi, withVoiceupSession } from '@/lib/voiceup/api';
-import { dispatchVoiceupPush } from '@/lib/voiceup/push';
+import { cfApi, withVoiceupSession } from '@/lib/helpdesk/api';
+import { dispatchVoiceupPush } from '@/lib/helpdesk/push';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   return withVoiceupSession(async session => {
     const body = await req.json().catch(() => ({}));
-    const data = await cfApi(`/voiceup/issues/${encodeURIComponent(params.id)}/accept`, {
+    const data = await cfApi(`/helpdesk/issues/${encodeURIComponent(params.id)}/accept`, {
       method: 'POST',
       body: JSON.stringify({
         note: body?.note,

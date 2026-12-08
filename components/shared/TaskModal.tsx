@@ -330,7 +330,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
             <span className={cn('badge text-[11px]', PRIORITY_COLORS[task.priority])}>{task.priority}</span>
             {isVoiceUpTask && (
               <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                VoiceUp{voiceUpIssueId ? ` · ${voiceUpIssueId}` : ''}
+                HelpDesk{voiceUpIssueId ? ` · ${voiceUpIssueId}` : ''}
               </span>
             )}
             {task.createdByName && (
@@ -703,7 +703,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
             {/* Assignee / Admin actions */}
             {isVoiceUpTask ? (
               <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-800">
-                Managed by <strong>VoiceUp</strong> — resolution, acceptance, and closing must be completed in VoiceUp.
+                Managed by <strong>HelpDesk</strong> — resolution, acceptance, and closing must be completed in HelpDesk.
               </div>
             ) : (isAssignee || isAdmin) && (
               <div className="flex gap-2 flex-wrap w-full">

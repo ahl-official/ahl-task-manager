@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cfApi, dispatchVoiceupAssignmentNotification, withVoiceupSession } from '@/lib/voiceup/api';
-import { dispatchVoiceupPush } from '@/lib/voiceup/push';
+import { cfApi, dispatchVoiceupAssignmentNotification, withVoiceupSession } from '@/lib/helpdesk/api';
+import { dispatchVoiceupPush } from '@/lib/helpdesk/push';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   return withVoiceupSession(async session => {
     const body = await req.json();
     const idempotencyKey = req.headers.get('x-idempotency-key') || body?.idempotencyKey || undefined;
-    const data = await cfApi<CreatedIssueResult>('/voiceup/issues', {
+    const data = await cfApi<CreatedIssueResult>('/helpdesk/issues', {
       method: 'POST',
       body: JSON.stringify({
         title: body?.title,
