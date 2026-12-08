@@ -236,7 +236,10 @@ export const FMS_STEP_CATALOG: FmsStepDef[] = [
   step("new-hair-refilling-fms-v2-7", "Step 2", "Step 2", "New Hair Refilling FMS v2.0", 7),
   step("new-hair-refilling-fms-v2-14", "Step 3", "Step 3", "New Hair Refilling FMS v2.0", 14, { doneStatuses: ["Done", "Yes"] }),
   step("new-hair-refilling-fms-v2-21", "Step 4", "Step 4", "New Hair Refilling FMS v2.0", 21),
-  step("new-hair-refilling-fms-v2-28", "Step 5", "Step 5", "New Hair Refilling FMS v2.0", 28),
+  step("new-hair-refilling-fms-v2-28", "Step 5", "Step 5", "New Hair Refilling FMS v2.0", 28, {
+    actualCol: 29,
+    doneStatuses: ["Done", "Completed", "Complete", "Yes", "True"],
+  }),
 
   // 2-block layout; status values are "Completed"/"Delayed", not "Done".
   step("customer-support-automation-system-0", "Step 1", "Step 1", "Customer Support Automation System", 0, { doneStatuses: ["Completed"] }),
