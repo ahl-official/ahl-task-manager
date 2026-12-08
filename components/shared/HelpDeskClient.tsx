@@ -458,7 +458,7 @@ export default function HelpDeskClient({ session }: Props) {
                   statusLabel = isHr || isAdmin ? 'SLA expired · 3-point HR penalty' : 'SLA expired';
                   badgeClass = 'bg-red-50 text-red-800 border-red-200';
                 } else if (isRejected) {
-                  statusLabel = `Solution rejected · Timer resumed (${formatCountdown(liveRemaining)})`;
+                  statusLabel = `Solution rejected · Timer reset (${formatCountdown(liveRemaining)})`;
                   badgeClass = 'bg-orange-50 text-orange-800 border-orange-200';
                 }
 
