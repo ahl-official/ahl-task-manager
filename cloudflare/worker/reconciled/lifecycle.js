@@ -161,7 +161,7 @@ export async function routeLifecycle(req,env,url,h){
     const done=['Completed','Verified'].includes(task.status);
     if(action==='complete'&&done||action==='verify'&&task.status==='Verified')return response(h.taskFromRow(task));
     assert(action!=='verify'||task.status==='Completed','Complete task before verifying',409);assert(action!=='uncomplete'||done,'Only completed tasks can be undone',409);
-    assert(action!=='complete'||(admin?['Pending Accept','In Progress','Overdue','Delay Requested'].includes(task.status):['Pending Accept','In Progress','Overdue'].includes(task.status)),'Task cannot be completed in this state',409);
+    assert(action!=='complete'||['Pending Accept','In Progress','Overdue'].includes(task.status),'Task cannot be completed in this state',409);
     assert(action!=='complete'||admin||task.end_date,'Set due date before completion');
     const now=new Date().toISOString(),status=action==='uncomplete'?'In Progress':action==='verify'||admin?'Verified':'Completed';
     const completedAt=action==='uncomplete'?null:task.completed_at||now,verifiedAt=status==='Verified'?task.verified_at||now:null;

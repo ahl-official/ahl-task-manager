@@ -707,10 +707,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
               </div>
             ) : (isAssignee || isAdmin) && (
               <div className="flex gap-2 flex-wrap w-full">
-                {(isAdmin
-                  ? ['Pending Accept', 'In Progress', 'Overdue', 'Delay Requested'].includes(task.status)
-                  : (['Pending Accept', 'In Progress', 'Overdue'].includes(task.status) && task.revisionStatus !== 'requested')
-                ) && !task.childTaskId && !isDone && (
+                {['Pending Accept', 'In Progress', 'Overdue'].includes(task.status) && !task.childTaskId && !isDone && task.revisionStatus !== 'requested' && (
                   <ActionButton
                     label="Mark Complete"
                     onClick={async () => {
