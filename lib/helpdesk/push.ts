@@ -31,7 +31,14 @@ function formatUtcDeadline(iso?: string | null): string {
   if (!iso) return 'SLA pending';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'SLA pending';
-  return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  return `${d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })} IST`;
 }
 
 export async function dispatchVoiceupPush(issueId: string, event: VoiceupPushEvent) {

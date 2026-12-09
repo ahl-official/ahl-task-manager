@@ -390,7 +390,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
           `INSERT INTO helpdesk_issue_history (
             id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at
           ) VALUES (?, ?, 'CREATED', ?, ?, NULL, 'open', ?, ?)`,
-        ).bind('vh_' + crypto.randomUUID(), issueId, reporter.uid, reporter.name, `Linked to ${taskId} · Priority: ${priority} (${slaHours}h SLA, due ${resolutionDeadline})`, t0),
+        ).bind('vh_' + crypto.randomUUID(), issueId, reporter.uid, reporter.name, `Linked to ${taskId} · ${priority} (${slaHours}h SLA)`, t0),
         env.DB.prepare(
           `INSERT INTO helpdesk_issue_history (
             id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at
@@ -400,7 +400,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
           issueId,
           'system',
           'HelpDesk Router',
-          `Automatically assigned to ${SOLE_HR_DISPLAY_NAME} (${amit.uid}) · SLA Penalty Warning: -${HR_PENALTY_POINTS_PER_ISSUE} score pts if not completed within ${slaHours}h SLA (max ${HR_PENALTY_MONTHLY_CAP} pts/month)`,
+          `Assigned to ${SOLE_HR_DISPLAY_NAME}`,
           t1,
         ),
         env.DB.prepare(
@@ -616,7 +616,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
           env.DB.prepare(
             `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'SOLUTION_PROPOSED', ?, ?, ?, 'solution_proposed', ?, ?)`,
-          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, issue.status, `${solution} [SLA paused at ${now}; remaining ${remainingAtPause}s]`, now),
+          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, issue.status, solution, now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
@@ -682,7 +682,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
           env.DB.prepare(
             `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
              VALUES (?, ?, 'REJECTED', ?, ?, 'solution_proposed', 'rejected', ?, ?)`,
-          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, `${reason} [SLA reset to ${slaHours}h at ${now}]`, now),
+          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, `${reason} · Timer reset to ${slaHours}h`, now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
