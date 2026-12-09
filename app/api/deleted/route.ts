@@ -14,9 +14,10 @@ export async function GET(req: NextRequest) {
   if (!await adminSession()) return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
   const kind = new URL(req.url).searchParams.get('kind') || 'all';
   const cursor = new URL(req.url).searchParams.get('cursor');
+  const search = new URL(req.url).searchParams.get('search')?.trim() || '';
   if (!['all', 'one-time', 'recurring'].includes(kind)) return NextResponse.json({ success: false, error: 'Invalid type' }, { status: 400 });
   try {
-    const data = await cfApi(`/trash?kind=${encodeURIComponent(kind)}&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    const data = await cfApi(`/trash?kind=${encodeURIComponent(kind)}&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${search ? `&search=${encodeURIComponent(search)}` : ''}`);
     return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return NextResponse.json({ success: false, error: String(error) }, { status: 500 });

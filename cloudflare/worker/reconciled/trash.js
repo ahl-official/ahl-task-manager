@@ -28,14 +28,18 @@ export async function routeTrash(req, env, url, helpers) {
     }
     const kind = url.searchParams.get('kind') || 'all';
     if (!['all', 'one-time', 'recurring'].includes(kind)) return json('Invalid deleted task type', 400);
+    const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
+    const likePattern = search ? `%${search}%` : '';
     const items = [];
     await ensureDeletionsTable(env);
     if (kind !== 'recurring') {
       try {
+        const searchClause = search ? ' AND (LOWER(t.task_id) LIKE ? OR LOWER(t.description) LIKE ? OR LOWER(t.assigned_to_name) LIKE ?)' : '';
+        const searchBinds = search ? [likePattern, likePattern, likePattern] : [];
         const sql = cursor
-          ? "SELECT t.task_id AS id,t.description,t.assigned_to_name AS assignedToName,t.category,d.deleted_at AS deletedAt,d.previous_status AS previousStatus,COALESCE(d.deleted_by_name,'Admin') AS deletedByName FROM task_deletions d JOIN tasks_current t ON t.task_id=d.task_id WHERE t.status='Deleted' AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') AND (d.deleted_at < ? OR (d.deleted_at = ? AND d.task_id < ?)) ORDER BY d.deleted_at DESC,d.task_id DESC LIMIT ?"
-          : "SELECT t.task_id AS id,t.description,t.assigned_to_name AS assignedToName,t.category,d.deleted_at AS deletedAt,d.previous_status AS previousStatus,COALESCE(d.deleted_by_name,'Admin') AS deletedByName FROM task_deletions d JOIN tasks_current t ON t.task_id=d.task_id WHERE t.status='Deleted' AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') ORDER BY d.deleted_at DESC,d.task_id DESC LIMIT ?";
-        const binds = cursor ? [cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [fetchLimit];
+          ? `SELECT t.task_id AS id,t.description,t.assigned_to_name AS assignedToName,t.category,d.deleted_at AS deletedAt,d.previous_status AS previousStatus,COALESCE(d.deleted_by_name,'Admin') AS deletedByName FROM task_deletions d JOIN tasks_current t ON t.task_id=d.task_id WHERE t.status='Deleted' AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly')${searchClause} AND (d.deleted_at < ? OR (d.deleted_at = ? AND d.task_id < ?)) ORDER BY d.deleted_at DESC,d.task_id DESC LIMIT ?`
+          : `SELECT t.task_id AS id,t.description,t.assigned_to_name AS assignedToName,t.category,d.deleted_at AS deletedAt,d.previous_status AS previousStatus,COALESCE(d.deleted_by_name,'Admin') AS deletedByName FROM task_deletions d JOIN tasks_current t ON t.task_id=d.task_id WHERE t.status='Deleted' AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly')${searchClause} ORDER BY d.deleted_at DESC,d.task_id DESC LIMIT ?`;
+        const binds = cursor ? [...searchBinds, cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [...searchBinds, fetchLimit];
         const rows = await env.DB.prepare(sql).bind(...binds).all();
         for (const row of rows.results || []) items.push({ ...row, kind: 'one-time' });
       } catch (error) {
@@ -43,17 +47,21 @@ export async function routeTrash(req, env, url, helpers) {
       }
     }
     if (kind !== 'one-time') {
+      const searchClauseT = search ? " AND (LOWER(id) LIKE ? OR LOWER(COALESCE(NULLIF(description,''),title)) LIKE ? OR LOWER(assigned_to_name) LIKE ?)" : '';
+      const searchBindsT = search ? [likePattern, likePattern, likePattern] : [];
       const sqlT = cursor
-        ? "SELECT id,COALESCE(NULLIF(description,''),title) AS description,assigned_to_name AS assignedToName,category,json_extract(metadata_json,'$.deletedAt') AS deletedAt,COALESCE(json_extract(metadata_json,'$.deletedBy'),json_extract(metadata_json,'$.deletedByName'),'Admin') AS deletedByName FROM recurring_templates WHERE json_extract(metadata_json,'$.deleted')=1 AND (json_extract(metadata_json,'$.deletedAt') < ? OR (json_extract(metadata_json,'$.deletedAt') = ? AND id < ?)) ORDER BY json_extract(metadata_json,'$.deletedAt') DESC,id DESC LIMIT ?"
-        : "SELECT id,COALESCE(NULLIF(description,''),title) AS description,assigned_to_name AS assignedToName,category,json_extract(metadata_json,'$.deletedAt') AS deletedAt,COALESCE(json_extract(metadata_json,'$.deletedBy'),json_extract(metadata_json,'$.deletedByName'),'Admin') AS deletedByName FROM recurring_templates WHERE json_extract(metadata_json,'$.deleted')=1 ORDER BY json_extract(metadata_json,'$.deletedAt') DESC,id DESC LIMIT ?";
-      const bindsT = cursor ? [cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [fetchLimit];
+        ? `SELECT id,COALESCE(NULLIF(description,''),title) AS description,assigned_to_name AS assignedToName,category,json_extract(metadata_json,'$.deletedAt') AS deletedAt,COALESCE(json_extract(metadata_json,'$.deletedBy'),json_extract(metadata_json,'$.deletedByName'),'Admin') AS deletedByName FROM recurring_templates WHERE json_extract(metadata_json,'$.deleted')=1${searchClauseT} AND (json_extract(metadata_json,'$.deletedAt') < ? OR (json_extract(metadata_json,'$.deletedAt') = ? AND id < ?)) ORDER BY json_extract(metadata_json,'$.deletedAt') DESC,id DESC LIMIT ?`
+        : `SELECT id,COALESCE(NULLIF(description,''),title) AS description,assigned_to_name AS assignedToName,category,json_extract(metadata_json,'$.deletedAt') AS deletedAt,COALESCE(json_extract(metadata_json,'$.deletedBy'),json_extract(metadata_json,'$.deletedByName'),'Admin') AS deletedByName FROM recurring_templates WHERE json_extract(metadata_json,'$.deleted')=1${searchClauseT} ORDER BY json_extract(metadata_json,'$.deletedAt') DESC,id DESC LIMIT ?`;
+      const bindsT = cursor ? [...searchBindsT, cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [...searchBindsT, fetchLimit];
       const templates = await env.DB.prepare(sqlT).bind(...bindsT).all();
       for (const row of templates.results || []) items.push({ ...row, kind: 'recurring-whole' });
 
+      const searchClauseP = search ? " AND (LOWER(p.id) LIKE ? OR LOWER(p.template_id) LIKE ? OR LOWER(COALESCE(NULLIF(p.description,''),p.title)) LIKE ? OR LOWER(p.assigned_to_name) LIKE ?)" : '';
+      const searchBindsP = search ? [likePattern, likePattern, likePattern, likePattern] : [];
       const sqlP = cursor
-        ? "SELECT p.id,p.template_id AS templateId,COALESCE(NULLIF(p.description,''),p.title) AS description,p.assigned_to_name AS assignedToName,p.category,p.due_date AS dueDate,p.deleted_at AS deletedAt,COALESCE(NULLIF(p.remark_by,''),'Admin') AS deletedByName FROM recurring_period_rows p WHERE p.is_deleted=1 AND p.deleted_at IS NOT NULL AND (p.deleted_at < ? OR (p.deleted_at = ? AND p.id < ?)) AND NOT EXISTS (SELECT 1 FROM recurring_templates t WHERE t.id=p.template_id AND json_extract(t.metadata_json,'$.deleted')=1 AND json_extract(t.metadata_json,'$.deletedAt')=p.deleted_at) ORDER BY p.deleted_at DESC,p.id DESC LIMIT ?"
-        : "SELECT p.id,p.template_id AS templateId,COALESCE(NULLIF(p.description,''),p.title) AS description,p.assigned_to_name AS assignedToName,p.category,p.due_date AS dueDate,p.deleted_at AS deletedAt,COALESCE(NULLIF(p.remark_by,''),'Admin') AS deletedByName FROM recurring_period_rows p WHERE p.is_deleted=1 AND p.deleted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM recurring_templates t WHERE t.id=p.template_id AND json_extract(t.metadata_json,'$.deleted')=1 AND json_extract(t.metadata_json,'$.deletedAt')=p.deleted_at) ORDER BY p.deleted_at DESC,p.id DESC LIMIT ?";
-      const bindsP = cursor ? [cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [fetchLimit];
+        ? `SELECT p.id,p.template_id AS templateId,COALESCE(NULLIF(p.description,''),p.title) AS description,p.assigned_to_name AS assignedToName,p.category,p.due_date AS dueDate,p.deleted_at AS deletedAt,COALESCE(NULLIF(p.remark_by,''),'Admin') AS deletedByName FROM recurring_period_rows p WHERE p.is_deleted=1 AND p.deleted_at IS NOT NULL${searchClauseP} AND (p.deleted_at < ? OR (p.deleted_at = ? AND p.id < ?)) AND NOT EXISTS (SELECT 1 FROM recurring_templates t WHERE t.id=p.template_id AND json_extract(t.metadata_json,'$.deleted')=1 AND json_extract(t.metadata_json,'$.deletedAt')=p.deleted_at) ORDER BY p.deleted_at DESC,p.id DESC LIMIT ?`
+        : `SELECT p.id,p.template_id AS templateId,COALESCE(NULLIF(p.description,''),p.title) AS description,p.assigned_to_name AS assignedToName,p.category,p.due_date AS dueDate,p.deleted_at AS deletedAt,COALESCE(NULLIF(p.remark_by,''),'Admin') AS deletedByName FROM recurring_period_rows p WHERE p.is_deleted=1 AND p.deleted_at IS NOT NULL${searchClauseP} AND NOT EXISTS (SELECT 1 FROM recurring_templates t WHERE t.id=p.template_id AND json_extract(t.metadata_json,'$.deleted')=1 AND json_extract(t.metadata_json,'$.deletedAt')=p.deleted_at) ORDER BY p.deleted_at DESC,p.id DESC LIMIT ?`;
+      const bindsP = cursor ? [...searchBindsP, cursor.deletedAt, cursor.deletedAt, cursor.id, fetchLimit] : [...searchBindsP, fetchLimit];
       const periods = await env.DB.prepare(sqlP).bind(...bindsP).all();
       for (const row of periods.results || []) items.push({ ...row, kind: 'recurring-day' });
     }
