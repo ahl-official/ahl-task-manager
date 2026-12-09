@@ -89,16 +89,39 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
   const waMessageId = String(message.id?._serialized ?? message.id ?? message._data?.id?._serialized ?? '');
   if (!waMessageId) return;
 
-  if (!ideaText) {
-    await sendGroupText(
-      groupId,
-      '❌ Could not find any idea text — write it after /idea, or reply to a message with /idea.',
-      params.waSession,
-    ).catch(() => {});
-    return;
-  }
-
+  // Every outbound WAHA call below (acks, error replies, reactions) must use this —
+  // not the raw params.waSession — so they go out through whichever session the
+  // feature is actually configured for, even if the webhook payload omits it.
   const effectiveSession = settings.wahaSession || params.waSession;
+
+  // WAHA's standard webhook shape flags media via hasMedia + a media object carrying
+  // a URL (and, depending on engine, the mimetype/filename alongside it). Checked
+  // defensively across the field-name variants this codebase already uses elsewhere
+  // for the same reason (WAHA's exact payload shape differs slightly per engine) —
+  // not verified against a real media message yet, so test this with a real image
+  // before relying on it.
+  const hasMedia = Boolean(message.hasMedia || message._data?.isMedia || message.media || message._data?.media);
+  const mediaUrl: string | null = hasMedia
+    ? String(message.media?.url || message._data?.media?.url || message.mediaUrl || '') || null
+    : null;
+  const mediaMimetype: string | null = hasMedia
+    ? String(message.media?.mimetype || message._data?.media?.mimetype || message.mimetype || '') || null
+    : null;
+
+  if (!ideaText) {
+    if (mediaUrl) {
+      // An image/file with /idea as the caption and nothing else is a valid idea —
+      // the attachment *is* the idea, don't reject it as "no text".
+      ideaText = '📎 Attachment';
+    } else {
+      await sendGroupText(
+        groupId,
+        '❌ Could not find any idea text — write it after /idea, or reply to a message with /idea.',
+        effectiveSession,
+      ).catch(() => {});
+      return;
+    }
+  }
 
   // Sender (actual author within the group, not the group's own id)
   const rawAuthor = String(
@@ -157,6 +180,8 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
       waMessageId,
       groupId,
       content: ideaText,
+      mediaUrl,
+      mediaMimetype,
       people,
       createdByWa: createdByPhone || rawAuthor || null,
       createdByName: createdByUser?.name || message.notifyName || message._data?.notifyName || null,
@@ -165,8 +190,8 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
 
   // Acknowledge quietly: react on the original message; only fall back to a
   // visible ✅ reply if the reaction itself fails.
-  const reacted = await sendReaction(waMessageId, '👍', params.waSession);
+  const reacted = await sendReaction(waMessageId, '👍', effectiveSession);
   if (!reacted) {
-    await sendGroupText(groupId, '✅', params.waSession).catch(() => {});
+    await sendGroupText(groupId, '✅', effectiveSession).catch(() => {});
   }
 }

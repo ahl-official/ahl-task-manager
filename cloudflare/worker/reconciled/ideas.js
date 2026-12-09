@@ -29,6 +29,9 @@ async function ensureIdeasTables(env) {
     updated_at TEXT NOT NULL
   )`).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_ideas_status_created ON ideas(status, created_at DESC)`).run().catch(() => null);
+  // Added after the initial table existed — ALTER throws "duplicate column" on a table
+  // that already has it, which is exactly what we want to swallow here.
+  await env.DB.prepare(`ALTER TABLE ideas ADD COLUMN media_mimetype TEXT`).run().catch(() => null);
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS idea_settings (
     id TEXT PRIMARY KEY,
@@ -71,6 +74,7 @@ function ideaFromRow(row) {
     groupId: row.group_id,
     content: row.content,
     mediaUrl: row.media_url,
+    mediaMimetype: row.media_mimetype,
     people,
     createdByWa: row.created_by_wa,
     createdByName: row.created_by_name,
@@ -122,11 +126,11 @@ export async function routeIdeas(req, env, url) {
       const now = nowIso();
       const people = Array.isArray(d.people) ? d.people.map(normalizePerson) : [];
       await env.DB.prepare(`INSERT INTO ideas (
-          id, wa_message_id, group_id, content, media_url, people_json,
+          id, wa_message_id, group_id, content, media_url, media_mimetype, people_json,
           created_by_wa, created_by_name, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?)`)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?)`)
         .bind(
-          id, d.waMessageId, d.groupId || null, d.content, d.mediaUrl || null, JSON.stringify(people),
+          id, d.waMessageId, d.groupId || null, d.content, d.mediaUrl || null, d.mediaMimetype || null, JSON.stringify(people),
           d.createdByWa || null, d.createdByName || null, now, now,
         ).run();
       return json({ success: true, data: { id } }, { status: 201 });
@@ -194,12 +198,34 @@ export async function routeIdeas(req, env, url) {
         return json({ success: true });
       }
 
+      if (d.action === 'create_task_for_person') {
+        if (['Dead Requested', 'Dead'].includes(row.status)) return json({ success: false, error: 'Cannot create a task from a dead idea' }, { status: 409 });
+        if (!d.taskId) return json({ success: false, error: 'taskId is required' }, { status: 400 });
+        const idx = Number.isInteger(d.personIndex) ? d.personIndex : people.findIndex(p => p.uid && p.uid === d.personUid);
+        if (idx < 0 || idx >= people.length) return json({ success: false, error: 'Unknown person on this idea' }, { status: 400 });
+        if (people[idx].taskCreated) return json({ success: false, error: 'A task was already created for this person' }, { status: 409 });
+        const updated = [...people];
+        updated[idx] = { ...updated[idx], taskCreated: true, linkedTaskId: String(d.taskId) };
+        const result = await env.DB.prepare(`UPDATE ideas SET people_json = ?, updated_at = ? WHERE id = ? AND people_json = ?`)
+          .bind(JSON.stringify(updated), now, id, row.people_json).run();
+        if (!result.meta?.changes) return json({ success: false, error: 'Idea changed; refresh and try again' }, { status: 409 });
+        return json({ success: true });
+      }
+
       if (d.action === 'decide_dead') {
         if (row.status !== 'Dead Requested') return json({ success: false, error: 'No pending dead request on this idea' }, { status: 409 });
         const approved = d.decision === 'approve';
         const decision = await env.DB.prepare(`UPDATE ideas SET status = ?, dead_decided_by = ?, updated_at = ? WHERE id = ? AND status = 'Dead Requested'`)
           .bind(approved ? 'Dead' : 'Open', d.decidedBy || null, now, id).run();
         if (!decision.meta?.changes) return json({ success: false, error: 'Dead request was already decided' }, { status: 409 });
+        return json({ success: true });
+      }
+
+      if (d.action === 'revive') {
+        if (row.status !== 'Dead') return json({ success: false, error: 'Only a Dead idea can be revived' }, { status: 409 });
+        const revive = await env.DB.prepare(`UPDATE ideas SET status = 'Open', dead_remark = NULL, dead_requested_by = NULL, dead_decided_by = NULL, updated_at = ? WHERE id = ? AND status = 'Dead'`)
+          .bind(now, id).run();
+        if (!revive.meta?.changes) return json({ success: false, error: 'Idea changed; refresh and try again' }, { status: 409 });
         return json({ success: true });
       }
 

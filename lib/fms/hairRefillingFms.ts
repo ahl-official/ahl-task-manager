@@ -122,7 +122,15 @@ export async function getHairRefillingFmsTasks(options?: {
 
       if (!jobCode && !clientName) continue;
 
+      // Delivery closes this refilling job. Earlier stages can be optional or left
+      // blank in the sheet, so none should remain pending after delivery is done.
+      const deliveryStage = REFILLING_STAGES[REFILLING_STAGES.length - 1];
+      const deliveryActual = String(row[deliveryStage.actualCol] ?? '').trim();
+      const deliveryStatus = String(row[deliveryStage.statusCol] ?? '').trim().toLowerCase();
+      const delivered = Boolean(deliveryActual) || ['done', 'completed', 'complete', 'yes', 'true'].includes(deliveryStatus);
+
       for (const stage of REFILLING_STAGES) {
+        if (delivered) continue;
         const planned = String(row[stage.plannedCol] ?? '').trim();
         const actual = String(row[stage.actualCol] ?? '').trim();
         const status = String(row[stage.statusCol] ?? '').trim();

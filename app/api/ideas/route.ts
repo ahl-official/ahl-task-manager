@@ -19,6 +19,7 @@ export interface Idea {
   groupId: string | null;
   content: string;
   mediaUrl: string | null;
+  mediaMimetype: string | null;
   people: IdeaPerson[];
   createdByWa: string | null;
   createdByName: string | null;

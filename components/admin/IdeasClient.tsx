@@ -21,6 +21,8 @@ interface IdeaPerson {
 interface Idea {
   id: string;
   content: string;
+  mediaUrl: string | null;
+  mediaMimetype: string | null;
   people: IdeaPerson[];
   createdByName: string | null;
   status: 'Open' | 'Dead Requested' | 'Dead';
@@ -166,15 +168,17 @@ export default function IdeasClient({
 
   async function submitDeadRequest(idea: Idea) {
     const remark = deadRemarkInput.trim();
-    if (!remark) { toast.error('Add a reason for the admin'); return; }
+    if (!remark) { toast.error(isAdmin ? 'Add a reason' : 'Add a reason for the admin'); return; }
     setSavingDeadRequest(true);
     try {
       await patch(idea.id, { action: 'request_dead', remark });
+      // Admin doesn't need to approve their own request — close it immediately.
+      if (isAdmin) await patch(idea.id, { action: 'decide_dead', decision: 'approve' });
       window.dispatchEvent(new Event('idea-dead-pending-change'));
-      toast.success('Dead request sent for admin approval');
+      toast.success(isAdmin ? 'Marked Dead' : 'Dead request sent for admin approval');
       setDeadRequestIdeaId(null);
       await load();
-    } catch (err: any) { toast.error(err.message || 'Failed to request dead'); }
+    } catch (err: any) { toast.error(err.message || 'Failed to close idea'); }
     finally { setSavingDeadRequest(false); }
   }
 
@@ -187,6 +191,17 @@ export default function IdeasClient({
       toast.success(decision === 'approve' ? 'Marked Dead' : 'Dead request rejected');
       await load();
     } catch (err: any) { toast.error(err.message || 'Failed to decide'); }
+    finally { setDecidingIdeaId(null); }
+  }
+
+  async function handleRevive(idea: Idea) {
+    if (decidingIdeaId) return;
+    setDecidingIdeaId(idea.id);
+    try {
+      await patch(idea.id, { action: 'revive' });
+      toast.success('Idea reopened');
+      await load();
+    } catch (err: any) { toast.error(err.message || 'Failed to revive'); }
     finally { setDecidingIdeaId(null); }
   }
 
@@ -388,8 +403,10 @@ export default function IdeasClient({
       {deadRequestIdea && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Request Dead approval for ${deadRequestIdea.id}`}>
           <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-            <h2 className="text-base font-semibold text-gray-900">Request Dead approval</h2>
-            <p className="mt-1 text-sm text-gray-600">An admin will review {deadRequestIdea.id} and your reason before closing it.</p>
+            <h2 className="text-base font-semibold text-gray-900">{isAdmin ? 'Mark idea Dead' : 'Request Dead approval'}</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              {isAdmin ? `This closes ${deadRequestIdea.id} immediately — no approval needed.` : `An admin will review ${deadRequestIdea.id} and your reason before closing it.`}
+            </p>
             <textarea value={deadRemarkInput} onChange={event => setDeadRemarkInput(event.target.value)}
               placeholder="Why should this idea be marked Dead?" rows={4}
               className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
@@ -398,7 +415,7 @@ export default function IdeasClient({
                 className="rounded-md border border-gray-300 px-3 py-2 text-sm">Cancel</button>
               <button type="button" onClick={() => submitDeadRequest(deadRequestIdea)} disabled={savingDeadRequest || !deadRemarkInput.trim()}
                 className="rounded-md bg-amber-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-                {savingDeadRequest ? 'Sending…' : 'Send to admin'}
+                {savingDeadRequest ? (isAdmin ? 'Closing…' : 'Sending…') : (isAdmin ? 'Mark Dead' : 'Send to admin')}
               </button>
             </div>
           </div>
@@ -440,8 +457,18 @@ export default function IdeasClient({
 
                   <div>
                     <p className="whitespace-pre-wrap text-sm font-medium text-gray-900 leading-snug">{taskText || 'No description provided'}</p>
+                    {idea.mediaUrl && (
+                      idea.mediaMimetype?.startsWith('image/') ? (
+                        <a href={`/api/ideas/media?url=${encodeURIComponent(idea.mediaUrl)}`} target="_blank" rel="noreferrer">
+                          <img src={`/api/ideas/media?url=${encodeURIComponent(idea.mediaUrl)}`} alt="Attachment" className="mt-2 max-h-40 rounded-lg border border-gray-200 object-cover" />
+                        </a>
+                      ) : (
+                        <a href={`/api/ideas/media?url=${encodeURIComponent(idea.mediaUrl)}`} target="_blank" rel="noreferrer"
+                          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-brand-600 underline">📎 View attachment</a>
+                      )
+                    )}
                     {idea.createdByName && <p className="mt-1 text-[11px] text-gray-500">Added by {idea.createdByName}</p>}
-                    {idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</p>}
+                    {idea.status !== 'Open' && idea.deadRemark && <p className="mt-1 text-[11px] text-amber-700">Dead request{idea.deadRequestedBy ? ` by ${idea.deadRequestedBy}` : ''}: {idea.deadRemark}</p>}
                   </div>
 
                   <div className="border-t border-gray-100 pt-2.5 space-y-2">
@@ -501,13 +528,18 @@ export default function IdeasClient({
                       <button type="button" onClick={() => handleReassign(idea)} className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-medium text-brand-700 hover:bg-brand-100">Edit people</button>
                     )}
                     {idea.status === 'Open' && !anyTaskCreated && (
-                      <button type="button" onClick={() => handleMarkDead(idea)} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-100">Request to close</button>
+                      <button type="button" onClick={() => handleMarkDead(idea)} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-100">
+                        {isAdmin ? 'Mark Dead' : 'Request to close'}
+                      </button>
                     )}
                     {isAdmin && idea.status === 'Dead Requested' && (
                       <>
                         <button type="button" onClick={() => handleDecideDead(idea, 'approve')} disabled={decidingIdeaId === idea.id} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 font-medium text-gray-800 disabled:opacity-50">Approve close</button>
                         <button type="button" onClick={() => handleDecideDead(idea, 'reject')} disabled={decidingIdeaId === idea.id} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700 disabled:opacity-50">Keep open</button>
                       </>
+                    )}
+                    {isAdmin && idea.status === 'Dead' && (
+                      <button type="button" onClick={() => handleRevive(idea)} disabled={decidingIdeaId === idea.id} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700 disabled:opacity-50">Revive</button>
                     )}
                   </div>
                 </div>

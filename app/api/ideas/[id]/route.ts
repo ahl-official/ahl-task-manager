@@ -16,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   // Reassigning who's tagged on an idea (and deciding Dead requests) stays admin/leader —
   // those affect the idea for everyone. Creating a task from it is scoped per-person below.
-  if (action === 'decide_dead' && !isAdmin) {
+  if ((action === 'decide_dead' || action === 'revive') && !isAdmin) {
     return NextResponse.json({ success: false, error: 'Admin only' }, { status: 403 });
   }
   if (action === 'assign' && !isAdmin && !isLeader) {
@@ -69,6 +69,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     } else if (action === 'decide_dead') {
       payload.decision = body.decision === 'approve' ? 'approve' : 'reject';
       payload.decidedBy = session.name;
+    } else if (action === 'revive') {
+      // no extra payload fields needed
     } else {
       return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
     }

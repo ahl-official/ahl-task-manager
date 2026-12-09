@@ -150,15 +150,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       const shouldCountCompletion = task.status !== 'Completed' && task.status !== 'Verified';
       const isRecurring = ['daily', 'weekly', 'monthly'].includes(String(task.category || '').toLowerCase());
       const nextStatus = (isAdmin && !isRecurring) ? 'Verified' : 'Completed';
+      const endDate = task.delayedDate ?? task.endDate;
+      const completedAtTs = (isAdmin && endDate && now.toMillis() > endDate.toMillis()) ? endDate : now;
 
       updatedTask = await adminUpdateTaskStatus(params.id, nextStatus, {
         acceptedAt: task.acceptedAt ?? now,
-        completedAt: now,
+        completedAt: completedAtTs,
         verifiedAt: (isAdmin && !isRecurring) ? now : task.verifiedAt,
       });
       if (shouldCountCompletion) {
         const scoreFields: Parameters<typeof adminIncrementScores>[1] = ['tasksCompleted'];
-        const endDate = task.delayedDate ?? task.endDate;
         // Admin cleanup of a forgotten task always counts as on-time — it shouldn't
         // turn into a late mark against the assignee just because an admin closed it.
         if (isAdmin || (endDate && now.toMillis() <= endDate.toMillis())) {

@@ -226,7 +226,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Idea person is unavailable for task creation' }, { status: 409 });
       }
       body.description = ideaTaskDescription(idea.content, idea.people);
-      body.notes = undefined;
+      // Keep a trace back to the idea that created this task — otherwise, once the idea
+      // disappears from the Idea List (every tagged person converted), there's no record
+      // left anywhere that this task came from a WhatsApp idea at all.
+      body.notes = `From Idea List (${body.ideaId})`;
       if (!body.description) return NextResponse.json({ success: false, error: 'Idea has no task text after removing tags' }, { status: 400 });
     }
 

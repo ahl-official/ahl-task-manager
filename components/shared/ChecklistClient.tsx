@@ -423,7 +423,7 @@ export default function ChecklistClient({
     }
     const action = 'complete';
     const nextStatus = 'Completed' as const;
-    const isOnTime = Boolean(rowDate && indiaDayOffset(rowDate, today) <= 1);
+    const isOnTime = isAdmin || Boolean(rowDate && indiaDayOffset(rowDate, today) <= 1);
 
     // Optimistic UI update for 0ms instant feedback
     const prevRows = rows;
@@ -1293,11 +1293,11 @@ export default function ChecklistClient({
                         disabled={ticking === row.id}
                         className={cn(
                           'inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white cursor-pointer transition-colors disabled:opacity-50',
-                          row.isPast && !isGraceDay(row) ? 'bg-amber-600 hover:bg-amber-700' : 'bg-brand-600 hover:bg-brand-700'
+                          !isAdmin && row.isPast && !isGraceDay(row) ? 'bg-amber-600 hover:bg-amber-700' : 'bg-brand-600 hover:bg-brand-700'
                         )}
-                        title={row.isPast && !isGraceDay(row) ? 'Complete past task (recorded as late)' : 'Mark task complete on time'}
+                        title={!isAdmin && row.isPast && !isGraceDay(row) ? 'Complete past task (recorded as late)' : 'Mark task complete on time'}
                       >
-                        {row.isPast ? (isGraceDay(row) ? 'Mark Complete (On Time)' : 'Mark Complete (Late)') : 'Mark Complete'}
+                        {row.isPast ? ((isAdmin || isGraceDay(row)) ? 'Mark Complete (On Time)' : 'Mark Complete (Late)') : 'Mark Complete'}
                       </button>
                     )}
                     {!row.dead && row.completed && (

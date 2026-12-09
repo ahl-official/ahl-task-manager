@@ -3434,7 +3434,7 @@ async function routeRecurring(req, env, url) {
       const due = String(row.due_date || row.period_key).slice(0, 10);
       const today = getIstDateParts().dateStr;
       const daysDiff = Math.round(((Date.parse(today + "T00:00:00Z") || 0) - (Date.parse(due + "T00:00:00Z") || 0)) / 86400000);
-      const onTime = row.completed_at ? Number(row.is_on_time ?? 1) : (daysDiff <= 1 ? 1 : 0);
+      const onTime = row.completed_at ? Number(row.is_on_time ?? 1) : (isAdmin || daysDiff <= 1 ? 1 : 0);
       completionValues.set(String(row.id), { completedAt: row.completed_at || now, isOnTime: onTime === 1 });
       return env.DB.prepare("UPDATE recurring_period_rows SET status='Completed',completed_at=COALESCE(completed_at,?),is_on_time=?,updated_at=? WHERE id=? AND status NOT IN ('Completed','Verified') AND is_deleted=0")
         .bind(now, onTime, now, row.id);
@@ -3484,7 +3484,7 @@ async function routeRecurring(req, env, url) {
     // Keep the real completion timestamp; the on-time flag carries the grace rule.
     const isBufferedOnTime=daysDiff>=0&&daysDiff<=1;
     const completedAt=action==='remark'?row.completed_at:completed?(row.completed_at||now):null;
-    const onTime=completed?(row.completed_at?row.is_on_time:(isBufferedOnTime?1:0)):row.is_on_time;
+    const onTime=completed?(row.completed_at?row.is_on_time:(data.isAdmin===true||isBufferedOnTime?1:0)):row.is_on_time;
     const remark=data.remark===undefined?row.remark:String(data.remark).trim(),remarkBy=data.remarkBy?String(data.remarkBy):row.remark_by;
     // Period rows own checklist state; ordinary status changes leave the indexed
     // is_deleted column untouched and do not duplicate data in recurring_completions.
