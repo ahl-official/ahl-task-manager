@@ -94,7 +94,7 @@ export async function getOrderDeliveryFmsTasks(options?: {
         `'Users'!A1:D100`,
         'FORMATTED_VALUE',
       );
-      const userRows = usersResult || [];
+      const userRows = usersResult[0] || [];
       for (const uRow of userRows) {
         if (!uRow || uRow.length === 0) continue;
         const username = String(uRow[0] ?? '').trim();
@@ -119,7 +119,7 @@ export async function getOrderDeliveryFmsTasks(options?: {
       `'${SHEET_TITLE}'!A1:AZ6`,
       'FORMATTED_VALUE',
     );
-    const whoRow = (headerResult && headerResult[2]) || [];
+    const whoRow = (headerResult?.[0]?.[2] as string[] | undefined) || [];
 
     const results = await readSpreadsheetValues(
       spreadsheetId,

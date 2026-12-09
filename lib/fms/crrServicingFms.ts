@@ -79,7 +79,7 @@ export async function getCrrServicingFmsTasks(options?: {
           `'${uTab}'!A1:D100`,
           'FORMATTED_VALUE',
         );
-        const userRows = usersResult || [];
+        const userRows = usersResult[0] || [];
         for (const uRow of userRows) {
           if (!uRow || uRow.length === 0) continue;
           for (const cell of uRow) {
@@ -103,7 +103,7 @@ export async function getCrrServicingFmsTasks(options?: {
       `'${SHEET_TITLE}'!A1:AZ6`,
       'FORMATTED_VALUE',
     );
-    const whoRow = (headerResult && headerResult[2]) || [];
+    const whoRow = (headerResult?.[0]?.[2] as string[] | undefined) || [];
 
     const results = await readSpreadsheetValues(
       spreadsheetId,

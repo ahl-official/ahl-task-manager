@@ -98,7 +98,7 @@ export async function getHairRefillingFmsTasks(options?: {
       `'${SHEET_TITLE}'!A1:AZ6`,
       'FORMATTED_VALUE',
     );
-    const whoRow = (headerResult && headerResult[2]) || [];
+    const whoRow = (headerResult?.[0]?.[2] as string[] | undefined) || [];
 
     const results = await readSpreadsheetValues(
       spreadsheetId,

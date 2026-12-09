@@ -73,7 +73,7 @@ export async function getSmpSessionFmsTasks(options?: {
           `'${dTab}'!A1:Z50`,
           'FORMATTED_VALUE',
         );
-        const doerRows = doerResult || [];
+        const doerRows = doerResult[0] || [];
         for (const dRow of doerRows) {
           if (!dRow || dRow.length === 0) continue;
           for (const cell of dRow) {
@@ -99,7 +99,7 @@ export async function getSmpSessionFmsTasks(options?: {
       `'${SHEET_TITLE}'!A1:AZ6`,
       'FORMATTED_VALUE',
     );
-    const whoRow = (headerResult && headerResult[2]) || [];
+    const whoRow = (headerResult?.[0]?.[2] as string[] | undefined) || [];
 
     const results = await readSpreadsheetValues(
       spreadsheetId,
