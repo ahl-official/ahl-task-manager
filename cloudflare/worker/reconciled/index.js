@@ -2536,6 +2536,15 @@ async function listRecurringDefinitionIds(env, offset, limit) {
      WHERE LOWER(t.category) IN ('daily', 'weekly', 'monthly')
        AND t.status IN (${statusPlaceholders})
        AND u.is_active = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM recurring_templates rt
+         WHERE (rt.id = t.task_id OR (
+           LOWER(TRIM(rt.assigned_to_name)) = LOWER(TRIM(t.assigned_to_name))
+           AND LOWER(rt.category) = LOWER(t.category)
+           AND LOWER(TRIM(rt.title)) = LOWER(TRIM(t.description))
+         ))
+         AND (rt.is_active = 0 OR json_extract(rt.metadata_json, '$.deleted') = 1)
+       )
      ORDER BY t.task_id ASC
      LIMIT ? OFFSET ?`
   ).bind(...openStatuses, limit, offset).all();
@@ -2557,7 +2566,16 @@ async function listRecurringDefinitionIds(env, offset, limit) {
        JOIN users u ON u.uid = t.assigned_to
        WHERE LOWER(t.category) IN ('daily', 'weekly', 'monthly')
          AND t.status IN (${statusPlaceholders})
-         AND u.is_active = 1`
+         AND u.is_active = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM recurring_templates rt
+           WHERE (rt.id = t.task_id OR (
+             LOWER(TRIM(rt.assigned_to_name)) = LOWER(TRIM(t.assigned_to_name))
+             AND LOWER(rt.category) = LOWER(t.category)
+             AND LOWER(TRIM(rt.title)) = LOWER(TRIM(t.description))
+           ))
+           AND (rt.is_active = 0 OR json_extract(rt.metadata_json, '$.deleted') = 1)
+         )`
     ).bind(...openStatuses).first();
     standingTotal = Number(countRow?.n || 0);
   }
@@ -2622,12 +2640,23 @@ async function deleteRecurringDefinition(env, templateId, startDate, actor) {
   const now = nowIso();
   const cutoff = startDate || today;
   const metadata = { ...definition.metadata, deleted: true, deletedAt: now, deletedBy: actorName, deletedByName: actorName, deletedPreviousActive: templateRow ? templateRow.is_active !== 0 : true, deletedFrom: cutoff };
+  const duplicateTemplatesRes = await env.DB.prepare(
+    `SELECT id, metadata_json FROM recurring_templates
+     WHERE id != ?
+       AND LOWER(TRIM(assigned_to_name)) = LOWER(TRIM(?))
+       AND LOWER(category) = LOWER(?)
+       AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+       AND (is_active = 1 OR json_extract(metadata_json, '$.deleted') IS NULL OR json_extract(metadata_json, '$.deleted') != 1)`
+  ).bind(templateId, definition.assignedToName || '', definition.category || '', definition.title || definition.description || '').all();
+  const duplicateIds = (duplicateTemplatesRes.results || []).map(r => String(r.id || '')).filter(Boolean);
+  const allTargetIds = [templateId, ...duplicateIds];
+  const idPlaceholders = allTargetIds.map(() => '?').join(',');
   // Date-filter deletion preserves all completed history and unfinished dates before the selected start.
   const deletePeriods = startDate
-    ? "template_id=? AND is_deleted=0 AND due_date>=? AND status NOT IN ('Completed','Verified')"
-    : "template_id=? AND is_deleted=0 AND (COALESCE(NULLIF(period_end,''),NULLIF(due_date,''),substr(period_key,1,10))>=? OR status NOT IN ('Completed','Verified'))";
+    ? `template_id IN (${idPlaceholders}) AND is_deleted=0 AND due_date>=? AND status NOT IN ('Completed','Verified')`
+    : `template_id IN (${idPlaceholders}) AND is_deleted=0 AND (COALESCE(NULLIF(period_end,''),NULLIF(due_date,''),substr(period_key,1,10))>=? OR status NOT IN ('Completed','Verified'))`;
   const changedHistory = await env.DB.prepare(`SELECT assigned_to,assigned_to_name,due_date,period_key FROM recurring_period_rows WHERE ${deletePeriods} AND due_date<?`)
-    .bind(templateId, cutoff, currentMisWeekPeriod().weekStart).all();
+    .bind(...allTargetIds, cutoff, currentMisWeekPeriod().weekStart).all();
   if (sourceTask && sourceTask.status !== 'Deleted') await ensureDeletionsTable(env);
   const statements = [
     env.DB.prepare(`INSERT INTO recurring_templates
@@ -2638,12 +2667,19 @@ async function deleteRecurringDefinition(env, templateId, startDate, actor) {
         definition.assignedTo, definition.assignedToName, definition.department, definition.frequency,
         definition.dayOfWeek, definition.dayOfMonth, definition.timeOfDay,
         JSON.stringify(metadata), definition.createdAt || now, now),
-    env.DB.prepare(`UPDATE recurring_period_rows SET is_deleted=1,status='Deleted',deleted_at=?,updated_at=? WHERE ${deletePeriods}`).bind(now, now, templateId, cutoff),
-    env.DB.prepare("UPDATE tasks_current SET status='Deleted',updated_at=? WHERE task_id=? AND LOWER(category) IN ('daily','weekly','monthly') AND status!='Deleted'").bind(now, templateId)
+    ...((duplicateTemplatesRes.results || []).map(dup => {
+      let dupMeta = {};
+      try { dupMeta = JSON.parse(dup.metadata_json || '{}'); } catch {}
+      const nextDupMeta = { ...dupMeta, deleted: true, deletedAt: now, deletedBy: actorName, deletedByName: actorName, deletedFrom: cutoff };
+      return env.DB.prepare("UPDATE recurring_templates SET is_active=0,metadata_json=?,updated_at=? WHERE id=?").bind(JSON.stringify(nextDupMeta), now, dup.id);
+    })),
+    env.DB.prepare(`UPDATE recurring_period_rows SET is_deleted=1,status='Deleted',deleted_at=?,updated_at=? WHERE ${deletePeriods}`).bind(now, now, ...allTargetIds, cutoff),
+    env.DB.prepare("UPDATE tasks_current SET status='Deleted',updated_at=? WHERE (task_id=? OR (LOWER(TRIM(assigned_to_name))=LOWER(TRIM(?)) AND LOWER(category)=LOWER(?) AND LOWER(TRIM(description))=LOWER(TRIM(?)))) AND LOWER(category) IN ('daily','weekly','monthly') AND status!='Deleted'").bind(now, templateId, definition.assignedToName || '', definition.category || '', definition.description || definition.title || '')
   ];
   if (sourceTask && sourceTask.status !== 'Deleted') {
     statements.push(env.DB.prepare('INSERT INTO task_deletions(task_id,previous_status,deleted_at) VALUES (?,?,?) ON CONFLICT(task_id) DO UPDATE SET previous_status=excluded.previous_status,deleted_at=excluded.deleted_at').bind(templateId, sourceTask.status, now));
   }
+  const periodStmtIdx = 1 + (duplicateTemplatesRes.results || []).length;
   const results = await env.DB.batch(statements);
   if (sourceTask && sourceTask.status !== 'Deleted') {
     await adjustTaskCount(env, sourceTask, null);
@@ -2655,7 +2691,7 @@ async function deleteRecurringDefinition(env, templateId, startDate, actor) {
   }
   for (const row of affectedWeeks.values()) await refreshChecklistMisSnapshot(env, row);
   activeTemplateIdsCache = null;
-  return { deletedId: templateId, deletedPeriods: Number(results[1]?.meta?.changes || 0), permanent: false, keptPastCompletions: true };
+  return { deletedId: templateId, deletedPeriods: Number(results[periodStmtIdx]?.meta?.changes || 0), permanent: false, keptPastCompletions: true };
 }
 __name(deleteRecurringDefinition, "deleteRecurringDefinition");
 function recurringTitleKey(row) {
@@ -2670,7 +2706,16 @@ async function loadOpenRecurringTasks(env, category, userName) {
     JOIN users u ON u.uid = t.assigned_to
     WHERE LOWER(t.category) IN ('daily', 'weekly', 'monthly')
     AND LOWER(t.status) IN ('in progress','pending','pending accept','delay requested','overdue')
-    AND u.is_active = 1`;
+    AND u.is_active = 1
+    AND NOT EXISTS (
+      SELECT 1 FROM recurring_templates rt
+      WHERE (rt.id = t.task_id OR (
+        LOWER(TRIM(rt.assigned_to_name)) = LOWER(TRIM(t.assigned_to_name))
+        AND LOWER(rt.category) = LOWER(t.category)
+        AND LOWER(TRIM(rt.title)) = LOWER(TRIM(t.description))
+      ))
+      AND (rt.is_active = 0 OR json_extract(rt.metadata_json, '$.deleted') = 1)
+    )`;
   const binds = [];
   if (category && category.toLowerCase() !== "all") {
     query += " AND LOWER(t.category) = LOWER(?)";
