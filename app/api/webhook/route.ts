@@ -112,14 +112,27 @@ export async function POST(req: NextRequest) {
     }
 
     // ─── Command routing ──────────────────────────────────────────────────
-    const extractTaskId = async (inputStr: string): Promise<string | null> => {
-      // Direct T-XXXX or TXXXX match
-      const directMatch = inputStr.match(/\bT-?(\d{4,6})\b/i);
+    // Strict by design: a command word has to stand on its own (not buried in a
+    // sentence like "90 done" or "I will verify with you"), with nothing else in
+    // the message besides an optional task-id-shaped token. Anything that doesn't
+    // match this exactly is ignored — no reply, no hint about command formats —
+    // so this number can still be used for ordinary WhatsApp chat without the bot
+    // jumping in.
+    const tokens = text.split(/\s+/).filter(Boolean);
+    const matchCommand = (keywords: string[]): string | null => {
+      const idx = tokens.findIndex(t => keywords.includes(t));
+      if (idx === -1) return null;
+      const rest = tokens.filter((_, i) => i !== idx).join(' ');
+      if (rest && !/^(?:T-?\d{4,6}|\d{1,2})$/i.test(rest)) return null;
+      return rest;
+    };
+
+    const extractTaskId = async (rest: string): Promise<string | null> => {
+      const directMatch = rest.match(/^T-?(\d{4,6})$/i);
       if (directMatch) {
         return `T-${directMatch[1].padStart(4, '0')}`;
       }
-      // Check positional number e.g. "DONE 1", "1 DONE", "TASK 2 DONE"
-      const numMatch = inputStr.replace(/T-?\d+/gi, '').match(/\b(?:TASK\s*)?(\d{1,2})\b/i);
+      const numMatch = rest.match(/^(\d{1,2})$/);
       if (numMatch) {
         const idx = parseInt(numMatch[1], 10);
         if (idx >= 1 && idx <= 50) {
@@ -134,34 +147,24 @@ export async function POST(req: NextRequest) {
       return null;
     };
 
+    let rest: string | null;
+
     // DONE / COMPLETE
-    if (text.includes('DONE') || text.includes('COMPLETE')) {
-      const taskId = await extractTaskId(text);
-      if (taskId) {
-        await handleDone(from, user.uid, user.name, taskId);
-      } else {
-        await sendWhatsApp(from, '❌ Please specify a task ID to mark done. Example: *DONE T-6792*');
-      }
+    if ((rest = matchCommand(['DONE', 'COMPLETE'])) !== null) {
+      const taskId = rest ? await extractTaskId(rest) : null;
+      if (taskId) await handleDone(from, user.uid, user.name, taskId);
     }
 
     // ACCEPT
-    else if (text.includes('ACCEPT')) {
-      const taskId = await extractTaskId(text);
-      if (taskId) {
-        await handleAccept(from, user.uid, user.name, taskId);
-      } else {
-        await sendWhatsApp(from, '❌ Please specify a task ID to accept. Example: *ACCEPT T-6792*');
-      }
+    else if ((rest = matchCommand(['ACCEPT'])) !== null) {
+      const taskId = rest ? await extractTaskId(rest) : null;
+      if (taskId) await handleAccept(from, user.uid, user.name, taskId);
     }
 
     // VERIFY
-    else if (text.includes('VERIFY')) {
-      const taskId = await extractTaskId(text);
-      if (taskId) {
-        await handleVerify(from, user.uid, user.name, taskId);
-      } else {
-        await sendWhatsApp(from, '❌ Please specify a task ID to verify. Example: *VERIFY T-6792*');
-      }
+    else if ((rest = matchCommand(['VERIFY'])) !== null) {
+      const taskId = rest ? await extractTaskId(rest) : null;
+      if (taskId) await handleVerify(from, user.uid, user.name, taskId);
     }
 
     // STATUS / TASKS
@@ -170,24 +173,12 @@ export async function POST(req: NextRequest) {
     }
 
     // REVISE — redirect to portal
-    else if (text.includes('REVISE')) {
-      const taskId = await extractTaskId(text);
-      await sendWhatsApp(from, msgReviseRedirect(taskId ?? ''));
+    else if ((rest = matchCommand(['REVISE'])) !== null) {
+      const taskId = rest ? await extractTaskId(rest) : null;
+      if (taskId) await sendWhatsApp(from, msgReviseRedirect(taskId));
     }
 
-    // Unknown command
-    else {
-      await sendWhatsApp(from, [
-        `👋 Hi ${user.name}! Commands available:`,
-        ``,
-        `• *DONE T-6792* — Mark task complete`,
-        `• *ACCEPT T-6792* — Accept a delegated task`,
-        `• *VERIFY T-6792* — Verify completed task`,
-        `• *STATUS* — View your open tasks`,
-        ``,
-        `Portal: ${process.env.NEXT_PUBLIC_APP_URL || 'https://ahl-task-manager.vercel.app'}`,
-      ].join('\n'));
-    }
+    // Anything else is ordinary chat, not a command attempt — stay silent.
 
     return NextResponse.json({ ok: true });
   } catch (err) {
