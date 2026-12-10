@@ -55,12 +55,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    // 1-to-1 chat commands (DONE / ACCEPT / VERIFY / STATUS) are switched off: ordinary chat such as "90 done" was
-    // being read as a command and answered by the bot. Set WHATSAPP_COMMANDS_ENABLED=true to turn them back on.
-    if (process.env.WHATSAPP_COMMANDS_ENABLED !== 'true') {
-      return NextResponse.json({ ok: true });
-    }
-
     // Extract sender and text (1-to-1 DM commands)
     const rawSenderId: string = String(
       message.from ??
