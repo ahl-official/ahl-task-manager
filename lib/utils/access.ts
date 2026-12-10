@@ -8,7 +8,7 @@ export function canViewDepartmentData(session: Pick<SessionUser, 'role'>): boole
   return session.role === 'admin' || session.role === 'leader';
 }
 
-export const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed']);
+export const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed', 'user-rishi-vartak']);
 
 export function isHelpdeskAdminUid(uid?: string | null): boolean {
   return HELPDESK_ADMIN_UIDS.has(String(uid || '').trim().toLowerCase());

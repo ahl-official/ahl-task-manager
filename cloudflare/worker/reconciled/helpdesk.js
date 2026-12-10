@@ -146,7 +146,7 @@ async function getActiveActor(env, uid) {
   return user || null;
 }
 
-const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed']);
+const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed', 'user-rishi-vartak']);
 
 function isVoiceupAdmin(actor) {
   const uid = String(actor?.uid || '').trim().toLowerCase();
@@ -733,7 +733,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
             `SELECT DISTINCT dt.token
              FROM helpdesk_device_tokens dt
              JOIN users u ON u.uid = dt.uid
-             WHERE u.is_active = 1 AND (dt.uid = ? OR LOWER(u.uid) IN ('user-vinitt', 'user-tejal', 'user-javed'))`,
+             WHERE u.is_active = 1 AND (dt.uid = ? OR LOWER(u.uid) IN ('user-vinitt', 'user-tejal', 'user-javed', 'user-rishi-vartak'))`,
           ).bind(hrUid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
         }
