@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
+import { isHelpdeskAdminUid } from '@/lib/utils/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export async function GET() {
     data: {
       user: {
         ...session,
-        isHelpdeskAdmin: session.role === 'admin' && session.uid !== 'user-vinitt',
+        isHelpdeskAdmin: isHelpdeskAdminUid(session.uid),
       },
     },
   });

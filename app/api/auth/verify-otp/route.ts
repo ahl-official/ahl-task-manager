@@ -5,6 +5,7 @@ import { adminLog } from '@/lib/firebase/scores';
 import { isFirestoreQuotaError } from '@/lib/firebase/errors';
 import { cfApi, CloudflareApiError, hasCloudflareApi } from '@/lib/cloudflare/api';
 import { createSessionCookie, setSessionCookieHeaders } from '@/lib/utils/auth';
+import { isHelpdeskAdminUid } from '@/lib/utils/access';
 
 // POST /api/auth/verify-otp
 // Body: { sessionId: string, otp: string }
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
         data: {
           user: {
             ...data.user,
-            isHelpdeskAdmin: data.user.role === 'admin' && data.user.uid !== 'user-vinitt',
+            isHelpdeskAdmin: isHelpdeskAdminUid(data.user.uid),
           },
         },
       });

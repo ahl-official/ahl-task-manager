@@ -3,6 +3,7 @@ import { adminGetAllTasks, adminGetTaskCounts, serializeTask } from '@/lib/fireb
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import TaskListClient from '@/components/shared/TaskListClient';
 import { hydrateTasksWithUsers } from '@/lib/utils/taskHydration';
+import { filterTasksForSession } from '@/lib/utils/access';
 import { shouldRefreshTasks } from '@/lib/utils/taskRefresh';
 import { withRecurringTaskDates } from '@/lib/cloudflare/recurringTaskDates';
 export const dynamic = 'force-dynamic';
@@ -18,8 +19,9 @@ export default async function AdminTasksPage() {
   ]);
 
   const hydratedTasks = hydrateTasksWithUsers(tasks, users);
+  const visibleTasks = session ? filterTasksForSession(session, hydratedTasks) : hydratedTasks;
 
-  const serialized = (await withRecurringTaskDates(hydratedTasks, fresh)).map(serializeTask);
+  const serialized = (await withRecurringTaskDates(visibleTasks, fresh)).map(serializeTask);
   const serializedUsers = users.map(u => ({
     uid: u.uid,
     name: u.name,

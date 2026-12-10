@@ -8,13 +8,32 @@ export function canViewDepartmentData(session: Pick<SessionUser, 'role'>): boole
   return session.role === 'admin' || session.role === 'leader';
 }
 
-export function canViewTask(session: Pick<SessionUser, 'uid' | 'role' | 'department'>, task: Pick<Task, 'assignedTo' | 'createdBy' | 'handoffUid' | 'department'>): boolean {
+export const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed']);
+
+export function isHelpdeskAdminUid(uid?: string | null): boolean {
+  return HELPDESK_ADMIN_UIDS.has(String(uid || '').trim().toLowerCase());
+}
+
+export function isHelpdeskLinkedTask(task: { notes?: string | null; description?: string | null }): boolean {
+  const notes = String(task?.notes || '');
+  const desc = String(task?.description || '');
+  return notes.includes('[VOICEUP_ISSUE:') || notes.includes('[HELPDESK_ISSUE:') || /^\[(VoiceUp|HelpDesk)\]/i.test(desc);
+}
+
+export function canViewTask(
+  session: Pick<SessionUser, 'uid' | 'role' | 'department'>,
+  task: Pick<Task, 'assignedTo' | 'createdBy' | 'handoffUid' | 'department'> & { notes?: string | null; description?: string | null },
+): boolean {
+  if (isHelpdeskLinkedTask(task)) {
+    if (isHelpdeskAdminUid(session.uid)) return true;
+    return task.assignedTo === session.uid || task.createdBy === session.uid || task.handoffUid === session.uid;
+  }
   if (session.role === 'admin') return true;
   if (session.role === 'leader') return Boolean(session.department) && task.department === session.department;
   return task.assignedTo === session.uid || task.createdBy === session.uid || task.handoffUid === session.uid;
 }
 
-export function filterTasksForSession<T extends Pick<Task, 'assignedTo' | 'createdBy' | 'handoffUid' | 'department'>>(
+export function filterTasksForSession<T extends Pick<Task, 'assignedTo' | 'createdBy' | 'handoffUid' | 'department'> & { notes?: string | null; description?: string | null }>(
   session: Pick<SessionUser, 'uid' | 'role' | 'department'>,
   tasks: T[],
 ): T[] {

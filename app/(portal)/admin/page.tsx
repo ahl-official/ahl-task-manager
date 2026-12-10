@@ -1,4 +1,5 @@
 import { getSession } from '@/lib/utils/auth';
+import { filterTasksForSession } from '@/lib/utils/access';
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { adminGetAllTasks, adminGetTaskCounts, serializeTask } from '@/lib/firebase/tasks';
 import { adminGetDepartments, serializeDepartment } from '@/lib/firebase/departments';
@@ -24,8 +25,9 @@ export default async function AdminDashboardPage() {
   }));
 
   const hydratedTasks = hydrateTasksWithUsers(tasks, users);
+  const visibleTasks = session ? filterTasksForSession(session, hydratedTasks) : hydratedTasks;
 
-  const serializedTasks = hydratedTasks.map(serializeTask);
+  const serializedTasks = visibleTasks.map(serializeTask);
 
   return (
     <AdminDashboardClient

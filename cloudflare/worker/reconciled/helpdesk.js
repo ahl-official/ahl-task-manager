@@ -146,10 +146,11 @@ async function getActiveActor(env, uid) {
   return user || null;
 }
 
+const HELPDESK_ADMIN_UIDS = new Set(['user-vinitt', 'user-tejal', 'user-javed']);
+
 function isVoiceupAdmin(actor) {
   const uid = String(actor?.uid || '').trim().toLowerCase();
-  if (uid === 'user-vinitt') return false;
-  return String(actor?.role || '').toLowerCase() === 'admin';
+  return HELPDESK_ADMIN_UIDS.has(uid);
 }
 
 const HR_PENALTY_POINTS_PER_ISSUE = 3;
@@ -158,6 +159,7 @@ const HR_PENALTY_ACTIVATION_KEY = 'helpdesk_hr_penalty_activated_at';
 
 export function isEligibleHrForPenalty(user) {
   if (!user || user.is_active === 0 || user.is_active === false) return false;
+  if (isVoiceupAdmin(user)) return false;
   if (String(user.role || '').toLowerCase() === 'admin') return false;
   return user.uid === SOLE_HR_RESOLVER_UID || String(user.department || '').trim().toLowerCase() === 'hr';
 }
@@ -731,7 +733,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
             `SELECT DISTINCT dt.token
              FROM helpdesk_device_tokens dt
              JOIN users u ON u.uid = dt.uid
-             WHERE u.is_active = 1 AND (dt.uid = ? OR (LOWER(u.role) = 'admin' AND LOWER(u.uid) != 'user-vinitt'))`,
+             WHERE u.is_active = 1 AND (dt.uid = ? OR LOWER(u.uid) IN ('user-vinitt', 'user-tejal', 'user-javed'))`,
           ).bind(hrUid).all();
           tokens = (tokenRows.results || []).map(r => r.token);
         }

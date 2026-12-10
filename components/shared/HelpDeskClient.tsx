@@ -26,6 +26,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { isHelpdeskAdminUid } from '@/lib/utils/access';
 import type { SessionUser } from '@/types';
 
 interface Props {
@@ -60,7 +61,7 @@ function formatCountdown(seconds: number): string {
 
 export default function HelpDeskClient({ session }: Props) {
   const role = session?.role || 'member';
-  const isActualAdmin = role === 'admin' && session?.uid !== 'user-vinitt';
+  const isActualAdmin = isHelpdeskAdminUid(session?.uid);
   const isLeader = role === 'leader';
   const userName = session?.name || 'Team Member';
   const department = session?.department || '';
