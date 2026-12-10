@@ -73,32 +73,16 @@ export default function HelpDeskClient({ session }: Props) {
   const [helpdeskIssues, sethelpdeskIssues] = useState<HelpDeskIssueView[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [desktopPerm, setDesktopPerm] = useState<string>(() =>
-    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
-  );
   const seenIssueSigRef = useRef<Map<string, string>>(new Map());
   const seededIssuesRef = useRef(false);
 
-  const requestDesktopAlerts = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      toast.error('This browser does not support desktop notifications');
-      return;
+  useEffect(() => {
+    if (!session?.uid || typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission === 'default' && !localStorage.getItem('ahl_helpdesk_notif_prompted')) {
+      localStorage.setItem('ahl_helpdesk_notif_prompted', '1');
+      Notification.requestPermission().catch(() => {});
     }
-    const perm = await Notification.requestPermission();
-    setDesktopPerm(perm);
-    if (perm === 'granted') {
-      toast.success('Windows desktop notifications enabled');
-      try {
-        new Notification('HelpDesk Alerts Enabled', {
-          body: 'New raised issues and updates will appear in your Windows Notification Center.',
-        });
-      } catch {
-        // ignore
-      }
-    } else if (perm === 'denied') {
-      toast.error('Desktop notifications blocked in browser settings');
-    }
-  };
+  }, [session?.uid]);
 
   useEffect(() => {
     if (!session?.uid) return;
@@ -500,18 +484,7 @@ export default function HelpDeskClient({ session }: Props) {
             <h2 className="text-sm font-bold text-gray-900">
               {isAdmin || isHr ? 'Assigned Help Desk Issues' : 'My Help Desk Issues'}
             </h2>
-            <div className="flex items-center gap-2">
-              {desktopPerm !== 'granted' && desktopPerm !== 'unsupported' && (
-                <button
-                  type="button"
-                  onClick={requestDesktopAlerts}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                >
-                  <Bell size={12} /> Enable Windows Alerts
-                </button>
-              )}
-              <span className="text-xs font-medium text-gray-500">{helpdeskIssues.length} active/recent</span>
-            </div>
+            <span className="text-xs font-medium text-gray-500">{helpdeskIssues.length} active/recent</span>
           </div>
 
           {loadingIssues ? (
