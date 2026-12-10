@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -72,22 +72,99 @@ export default function HelpDeskClient({ session }: Props) {
   const [helpdeskIssues, sethelpdeskIssues] = useState<HelpDeskIssueView[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [desktopPerm, setDesktopPerm] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const seenIssueSigRef = useRef<Map<string, string>>(new Map());
+  const seededIssuesRef = useRef(false);
+
+  const requestDesktopAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      toast.error('This browser does not support desktop notifications');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setDesktopPerm(perm);
+    if (perm === 'granted') {
+      toast.success('Windows desktop notifications enabled');
+      try {
+        new Notification('HelpDesk Alerts Enabled', {
+          body: 'New raised issues and updates will appear in your Windows Notification Center.',
+        });
+      } catch {
+        // ignore
+      }
+    } else if (perm === 'denied') {
+      toast.error('Desktop notifications blocked in browser settings');
+    }
+  };
 
   useEffect(() => {
     if (!session?.uid) return;
     let cancelled = false;
-    setLoadingIssues(true);
     const endpoint = isAdmin || isHr ? '/api/helpdesk/issues/assigned' : '/api/helpdesk/issues/my';
-    fetch(endpoint)
-      .then(r => r.json())
-      .then(payload => {
-        if (!cancelled && payload?.success && Array.isArray(payload.data)) {
-          sethelpdeskIssues(payload.data);
-        }
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setLoadingIssues(false); });
-    return () => { cancelled = true; };
+
+    const fetchIssues = (initial: boolean) => {
+      if (initial) setLoadingIssues(true);
+      fetch(endpoint, { cache: 'no-store' })
+        .then(r => r.json())
+        .then(payload => {
+          if (cancelled || !payload?.success || !Array.isArray(payload.data)) return;
+          const list = payload.data as HelpDeskIssueView[];
+          sethelpdeskIssues(list);
+
+          if (!seededIssuesRef.current) {
+            for (const item of list) {
+              seenIssueSigRef.current.set(item.id, `${item.status}|${item.effectiveDeadline || ''}`);
+            }
+            seededIssuesRef.current = true;
+          } else {
+            for (const item of list) {
+              const sig = `${item.status}|${item.effectiveDeadline || ''}`;
+              const prev = seenIssueSigRef.current.get(item.id);
+              if (!prev) {
+                seenIssueSigRef.current.set(item.id, sig);
+                const headline = `New HelpDesk Issue (${item.priority})`;
+                const body = `${item.title}${item.reporterName ? ` · Reporter: ${item.reporterName}` : ''}`;
+                toast.info(`${headline}: ${body}`);
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  try {
+                    const n = new Notification(headline, { body, tag: `ahl-helpdesk-${item.id}` });
+                    n.onclick = () => { window.focus(); n.close(); };
+                  } catch {
+                    // ignore
+                  }
+                }
+              } else if (prev !== sig) {
+                seenIssueSigRef.current.set(item.id, sig);
+                const headline = `HelpDesk Update (${item.status})`;
+                const body = item.title;
+                toast.info(`${headline}: ${body}`);
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  try {
+                    const n = new Notification(headline, { body, tag: `ahl-helpdesk-${item.id}-${item.status}` });
+                    n.onclick = () => { window.focus(); n.close(); };
+                  } catch {
+                    // ignore
+                  }
+                }
+              }
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => { if (!cancelled && initial) setLoadingIssues(false); });
+    };
+
+    fetchIssues(true);
+    const pollId = window.setInterval(() => fetchIssues(false), 25000);
+    const onFocus = () => fetchIssues(false);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollId);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [session?.uid, isAdmin, isHr]);
 
   useEffect(() => {
@@ -418,11 +495,22 @@ export default function HelpDeskClient({ session }: Props) {
 
       {(loadingIssues || helpdeskIssues.length > 0) && (
         <section className="card p-4 border border-gray-200 space-y-3" aria-label="Help Desk SLA Queue">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h2 className="text-sm font-bold text-gray-900">
               {isAdmin || isHr ? 'Assigned Help Desk Issues' : 'My Help Desk Issues'}
             </h2>
-            <span className="text-xs font-medium text-gray-500">{helpdeskIssues.length} active/recent</span>
+            <div className="flex items-center gap-2">
+              {desktopPerm !== 'granted' && desktopPerm !== 'unsupported' && (
+                <button
+                  type="button"
+                  onClick={requestDesktopAlerts}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  <Bell size={12} /> Enable Windows Alerts
+                </button>
+              )}
+              <span className="text-xs font-medium text-gray-500">{helpdeskIssues.length} active/recent</span>
+            </div>
           </div>
 
           {loadingIssues ? (
