@@ -55,6 +55,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    // 1-to-1 chat commands (DONE / ACCEPT / VERIFY / STATUS) are switched off: ordinary chat such as "90 done" was
+    // being read as a command and answered by the bot. Set WHATSAPP_COMMANDS_ENABLED=true to turn them back on.
+    if (process.env.WHATSAPP_COMMANDS_ENABLED !== 'true') {
+      return NextResponse.json({ ok: true });
+    }
+
     // Extract sender and text (1-to-1 DM commands)
     const rawSenderId: string = String(
       message.from ??
@@ -94,6 +100,14 @@ export async function POST(req: NextRequest) {
     const user = await adminGetUserByWa(from);
     if (!user) {
       await sendWhatsApp(from, '❌ Your number is not registered in AHL Task Manager. Please contact admin.');
+      return NextResponse.json({ ok: true });
+    }
+
+    // Admin can exempt a person's number from command parsing entirely (e.g. someone
+    // who uses this number for normal WhatsApp chat, not task commands) — their
+    // messages are still logged above, just never matched against DONE/ACCEPT/VERIFY/etc
+    // or auto-replied to.
+    if (user.waCommandsDisabled) {
       return NextResponse.json({ ok: true });
     }
 

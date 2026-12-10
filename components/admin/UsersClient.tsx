@@ -83,6 +83,7 @@ export default function UsersClient({
   const [waPreferences, setWaPreferences] = useState<Record<string, UserNotificationPrefs>>({});
   const [loadingWaPrefs, setLoadingWaPrefs] = useState(false);
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
+  const [savingCommandsUid, setSavingCommandsUid] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -162,6 +163,27 @@ export default function UsersClient({
       }));
     } finally {
       setSavingPrefKey(null);
+    }
+  }
+
+  async function toggleWaCommands(uid: string, currentlyDisabled: boolean | undefined, userName: string) {
+    const nextDisabled = !currentlyDisabled;
+    setSavingCommandsUid(uid);
+    setUsers(us => us.map(u => (u.uid === uid ? { ...u, waCommandsDisabled: nextDisabled } : u)));
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid, waCommandsDisabled: nextDisabled }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      toast.success(`WhatsApp commands turned ${nextDisabled ? 'OFF' : 'ON'} for ${userName}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update setting');
+      setUsers(us => us.map(u => (u.uid === uid ? { ...u, waCommandsDisabled: currentlyDisabled } : u)));
+    } finally {
+      setSavingCommandsUid(null);
     }
   }
 
@@ -718,12 +740,13 @@ export default function UsersClient({
                     <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">2-Hr High Priority</th>
                     <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">MIS Reports</th>
                     <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">Open Salon Alert</th>
+                    <th className="sticky top-0 z-10 bg-gray-50 px-3 py-3 text-center">WA Commands</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleNotifUsers.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                      <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                         No team members found matching your search.
                       </td>
                     </tr>
@@ -814,6 +837,33 @@ export default function UsersClient({
                         <td className="px-3 py-3 text-center">{renderToggle('highPriority', '2-Hr High Priority')}</td>
                         <td className="px-3 py-3 text-center">{renderToggle('misReports', 'MIS Reports')}</td>
                         <td className="px-3 py-3 text-center">{renderToggle('openSalonAlerts', 'Open Salon Alert')}</td>
+                        <td className="px-3 py-3 text-center">
+                          <div className="flex flex-col items-center justify-center">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={!user.waCommandsDisabled}
+                              disabled={savingCommandsUid === user.uid || user.isActive === false}
+                              onClick={() => void toggleWaCommands(user.uid, user.waCommandsDisabled, user.name)}
+                              className={cn(
+                                'relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-1 disabled:opacity-40 disabled:cursor-not-allowed',
+                                !user.waCommandsDisabled ? 'bg-emerald-500' : 'bg-gray-200',
+                              )}
+                              title={
+                                user.waCommandsDisabled
+                                  ? 'DONE/ACCEPT/VERIFY/STATUS are ignored for this number — their messages are not parsed as commands'
+                                  : 'DONE/ACCEPT/VERIFY/STATUS commands are active for this number'
+                              }
+                            >
+                              <span
+                                className={cn(
+                                  'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out',
+                                  !user.waCommandsDisabled ? 'translate-x-4' : 'translate-x-0',
+                                )}
+                              />
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}

@@ -13,6 +13,7 @@ export function cfUser(row: any): AHLUser | null {
     role: row.role,
     department: row.department ?? '',
     isActive: row.isActive !== false,
+    waCommandsDisabled: row.waCommandsDisabled === true,
     createdAt: timestamp(row.createdAt)!,
     updatedAt: timestamp(row.updatedAt)!,
   };

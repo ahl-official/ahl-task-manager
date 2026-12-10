@@ -302,6 +302,7 @@ function userFromRow(row) {
     role: row.role || "member",
     department: row.department || "",
     isActive: row.is_active !== 0,
+    waCommandsDisabled: row.wa_commands_disabled === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -535,7 +536,8 @@ async function routeUsers(req, env, url) {
     const current = userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ? LIMIT 1").bind(data.uid).first());
     if (!current) return json({ success: false, error: "User not found" }, { status: 404 });
     const wa = data.waNumber ? normalizeWa(data.waNumber) : current.waNumber;
-    await env.DB.prepare("UPDATE users SET name = ?, wa_number = ?, wa_number_last10 = ?, role = ?, department = ?, is_active = ?, updated_at = ? WHERE uid = ?").bind(data.name ?? current.name, wa, waLast10(wa), data.role ?? current.role, data.department ?? current.department, data.isActive === false ? 0 : 1, nowIso(), data.uid).run();
+    const waCommandsDisabled = data.waCommandsDisabled !== void 0 ? (data.waCommandsDisabled ? 1 : 0) : (current.waCommandsDisabled ? 1 : 0);
+    await env.DB.prepare("UPDATE users SET name = ?, wa_number = ?, wa_number_last10 = ?, role = ?, department = ?, is_active = ?, wa_commands_disabled = ?, updated_at = ? WHERE uid = ?").bind(data.name ?? current.name, wa, waLast10(wa), data.role ?? current.role, data.department ?? current.department, data.isActive === false ? 0 : 1, waCommandsDisabled, nowIso(), data.uid).run();
     await env.DB.prepare("UPDATE scores SET name = ?, department = ?, wa_number = ?, last_updated = ? WHERE uid = ?").bind(data.name ?? current.name, data.department ?? current.department, wa, nowIso(), data.uid).run();
     return json({ success: true, data: userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(data.uid).first()) });
   }
@@ -1598,10 +1600,16 @@ async function routeRevisions(req, env, url) {
         await env.DB.prepare(
           "UPDATE tasks_current SET revision_status = 'requested', delay_reason = ?, status = 'Dead Requested', updated_at = ? WHERE task_id = ?"
         ).bind(data.reason || null, now, taskId).run();
+      } else if (type === "due_date") {
+        const requestedDateStr = (data.requestedDate || '').slice(0, 10);
+        const startDateStr = (data.startDate || '').slice(0, 10);
+        await env.DB.prepare(
+          "UPDATE tasks_current SET revision_status = 'requested', start_date = COALESCE(NULLIF(?, ''), start_date), delayed_date = ?, delay_reason = ?, accepted_at = COALESCE(accepted_at, ?), status = CASE WHEN status IN ('Pending Accept', 'In Progress') THEN 'In Progress' ELSE status END, updated_at = ? WHERE task_id = ?"
+        ).bind(startDateStr, requestedDateStr || null, data.reason || null, now, now, taskId).run();
       } else {
         const requestedDateStr = (data.requestedDate || '').slice(0, 10);
         await env.DB.prepare(
-          "UPDATE tasks_current SET revision_status = 'requested', delayed_date = ?, delay_reason = ?, status = CASE WHEN status = 'In Progress' THEN 'Delay Requested' ELSE status END, updated_at = ?"
+          "UPDATE tasks_current SET revision_status = 'requested', delayed_date = ?, delay_reason = ?, status = CASE WHEN status = 'In Progress' THEN 'Delay Requested' ELSE status END, updated_at = ? WHERE task_id = ?"
         ).bind(requestedDateStr || null, data.reason || null, now, taskId).run();
       }
     }
@@ -2853,8 +2861,14 @@ async function routeRecurring(req, env, url) {
     }, { status: 201 });
   }
   const templateMatch = path.match(/^\/recurring\/templates\/([^/]+)$/);
+  if (templateMatch && req.method === "GET") {
+    const id = decodeURIComponent(templateMatch[1]);
+    const row = await env.DB.prepare("SELECT * FROM recurring_templates WHERE id = ?").bind(id).first();
+    if (!row) return json({ success: false, error: "Recurring template not found" }, { status: 404 });
+    return json({ success: true, data: recurringTemplateFromRow(row) });
+  }
   if (templateMatch && req.method === "PATCH") {
-    const id = templateMatch[1];
+    const id = decodeURIComponent(templateMatch[1]);
     const data = await body(req);
     const now = nowIso();
     const updates = ["updated_at = ?"];
@@ -2910,6 +2924,12 @@ async function routeRecurring(req, env, url) {
     binds.push(id);
     await env.DB.prepare(`UPDATE recurring_templates SET ${updates.join(", ")} WHERE id = ?`).bind(...binds).run();
     const updated = await env.DB.prepare("SELECT * FROM recurring_templates WHERE id = ?").bind(id).first();
+    if (!updated) return json({ success: false, error: "Recurring template not found" }, { status: 404 });
+    if (data.title !== void 0 || data.description !== void 0) {
+      await env.DB.prepare(
+        "UPDATE recurring_period_rows SET title = ?, description = ?, updated_at = ? WHERE template_id = ? AND is_deleted = 0 AND status NOT IN ('Completed', 'Verified', 'Dead', 'Deleted')"
+      ).bind(updated.title || "", updated.description || updated.title || "", now, id).run();
+    }
     return json({ success: true, data: recurringTemplateFromRow(updated) });
   }
   const templateShiftMatch = path.match(/^\/recurring\/templates\/([^/]+)\/shift$/);

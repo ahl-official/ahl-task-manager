@@ -16,6 +16,7 @@ export interface AHLUser {
   role: UserRole;
   department: string;
   isActive: boolean;
+  waCommandsDisabled?: boolean; // when true, inbound WA messages from this person's number are not parsed as DONE/ACCEPT/VERIFY/STATUS commands
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 }
