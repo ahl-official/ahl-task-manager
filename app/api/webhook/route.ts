@@ -92,8 +92,8 @@ export async function POST(req: NextRequest) {
 
     // Find user by WA number
     const user = await adminGetUserByWa(from);
+    // Numbers that are not in the team get no reply at all.
     if (!user) {
-      await sendWhatsApp(from, '❌ Your number is not registered in AHL Task Manager. Please contact admin.');
       return NextResponse.json({ ok: true });
     }
 
@@ -159,11 +159,6 @@ export async function POST(req: NextRequest) {
     else if ((rest = matchCommand(['VERIFY'])) !== null) {
       const taskId = rest ? await extractTaskId(rest) : null;
       if (taskId) await handleVerify(from, user.uid, user.name, taskId);
-    }
-
-    // STATUS / TASKS
-    else if (text === 'STATUS' || text === 'TASKS' || text === 'MY TASKS') {
-      await handleStatus(from, user.uid);
     }
 
     // REVISE — redirect to portal
@@ -245,28 +240,5 @@ async function handleVerify(from: string, uid: string, name: string, taskId: str
   await adminUpdateTaskStatus(taskId, 'Verified', { verifiedAt: Timestamp.now() });
   await sendWhatsApp(from, `✅ Task *${taskId}* verified successfully.`);
   await adminLog('TASK_VERIFIED', `${taskId} verified via WA by ${name}`, { taskId, uid });
-}
-
-async function handleStatus(from: string, uid: string) {
-  const { adminGetTasksByAssignee } = await import('@/lib/firebase/tasks');
-  const tasks = await adminGetTasksByAssignee(uid);
-  const open  = tasks.filter(t => !['Verified', 'Completed'].includes(t.status));
-
-  if (open.length === 0) {
-    await sendWhatsApp(from, '✅ You have no open tasks. Great work!');
-    return;
-  }
-
-  const lines = open.map(t => {
-    const endIso = !t.endDate
-      ? null
-      : typeof (t.endDate as any).toDate === 'function'
-        ? (t.endDate as any).toDate().toISOString()
-        : String(t.endDate);
-    const dueStr = endIso ? formatDate(endIso) : 'Not set';
-    return `• *${t.taskId}* — ${t.description.slice(0, 50)} [${t.status}] Due: ${dueStr}`;
-  });
-
-  await sendWhatsApp(from, [`📋 *Your Open Tasks (${open.length}):*`, '', ...lines].join('\n'));
 }
 
