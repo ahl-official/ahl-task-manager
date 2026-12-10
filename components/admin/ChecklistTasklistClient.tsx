@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Download,
   Loader2,
+  Pencil,
   RefreshCw,
   Search,
   User,
@@ -169,6 +170,10 @@ export default function ChecklistTasklistClient({
   const [recurringSearch, setRecurringSearch] = useState('');
   const [recurringPage, setRecurringPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [editingTemplate, setEditingTemplate] = useState<RecurringTemplate | null>(null);
+  const [editDescText, setEditDescText] = useState('');
+  const [savingEditDesc, setSavingEditDesc] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
 
   // One Time state (per status group, lazy fetched & cached)
   const [statusGroups, setStatusGroups] = useState<Set<OneTimeStatusGroup>>(
@@ -634,6 +639,43 @@ export default function ChecklistTasklistClient({
     }
   }
 
+  // Clears every pending/not-yet-done occurrence for the selected recurring tasks — same
+  // underlying endpoint the Checklist page's own delete already uses (mode: 'whole'),
+  // just with no date picker: a far-past sentinel date means "regardless of date", so
+  // completed/verified history is untouched but every pending occurrence, past or future,
+  // goes. This also deactivates the template itself (stops generating new occurrences),
+  // matching how "delete" already behaves for a recurring task elsewhere in this app.
+  async function handleDeleteSelected() {
+    if (selectedIds.size === 0 || deletingSelected) return;
+    const templateIds = Array.from(selectedIds);
+    const confirmed = window.confirm(
+      `Delete ${templateIds.length} recurring task${templateIds.length === 1 ? '' : 's'}? ` +
+      'Every pending (not yet done) occurrence will be removed and the task will stop recurring. Completed history is kept.'
+    );
+    if (!confirmed) return;
+    setDeletingSelected(true);
+    try {
+      const res = await fetch('/api/checklist/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'whole', templateIds, startDate: '2020-01-01' }),
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) throw new Error(payload.error || 'Failed to delete selected tasks');
+      setTemplates(prev => {
+        const next = prev.filter(t => !selectedIds.has(t.id));
+        if (selectedUser) userTasklistCache.set(selectedUser.uid, { templates: next, fetchedAt: Date.now() });
+        return next;
+      });
+      setSelectedIds(new Set());
+      toast.success(`Deleted ${payload.data?.deleted ?? templateIds.length} recurring task${templateIds.length === 1 ? '' : 's'}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete selected tasks');
+    } finally {
+      setDeletingSelected(false);
+    }
+  }
+
   async function handleDownloadOneTimePdf() {
     if (!selectedUser) return;
     if (downloadOneTimeTasks.length === 0) {
@@ -982,6 +1024,17 @@ export default function ChecklistTasklistClient({
                         Clear ({selectedIds.size})
                       </button>
                     )}
+                    {selectedIds.size > 0 && (
+                      <button
+                        type="button"
+                        disabled={deletingSelected}
+                        onClick={() => void handleDeleteSelected()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition disabled:opacity-50"
+                      >
+                        {deletingSelected && <Loader2 size={13} className="animate-spin" />}
+                        Delete ({selectedIds.size})
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1050,6 +1103,7 @@ export default function ChecklistTasklistClient({
                           <th className="py-3 px-3 w-28">Frequency</th>
                           <th className="py-3 px-3 w-44">Schedule</th>
                           <th className="py-3 px-3 w-40">Department</th>
+                          <th className="py-3 px-3 w-20 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 text-sm">
@@ -1097,6 +1151,20 @@ export default function ChecklistTasklistClient({
                               </td>
                               <td className="py-3 px-3 align-top text-xs text-gray-500">
                                 {template.department || selectedUser.department || '—'}
+                              </td>
+                              <td className="py-3 px-3 align-top text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTemplate(template);
+                                    setEditDescText(getTemplateDisplayText(template));
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-gray-600 hover:text-brand-700 hover:bg-brand-50 transition"
+                                  title="Edit description"
+                                >
+                                  <Pencil size={13} />
+                                  Edit
+                                </button>
                               </td>
                             </tr>
                           );
@@ -1421,6 +1489,98 @@ export default function ChecklistTasklistClient({
             </div>
           )}
         </>
+      )}
+      {editingTemplate && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !savingEditDesc && setEditingTemplate(null)}
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-3" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-gray-900">Edit Checklist Task Description</h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {editingTemplate.id} · {normalizeTemplateCategory(editingTemplate.category)} · {selectedUser?.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTemplate(null)}
+                disabled={savingEditDesc}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Task Description</label>
+              <textarea
+                value={editDescText}
+                onChange={e => setEditDescText(e.target.value)}
+                rows={4}
+                maxLength={2000}
+                placeholder="Enter task description..."
+                disabled={savingEditDesc}
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:border-brand-500 resize-y"
+              />
+              <p className="mt-1 text-[11px] text-gray-400">
+                Updates this template and all pending/upcoming checklist occurrences. Completed history stays unchanged.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingTemplate(null)}
+                disabled={savingEditDesc}
+                className="px-3 py-1.5 rounded-xl border border-gray-200 text-xs font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingEditDesc || !editDescText.trim()}
+                onClick={async () => {
+                  const trimmed = editDescText.trim();
+                  if (!trimmed || !selectedUser) return;
+                  setSavingEditDesc(true);
+                  try {
+                    const firstLine = trimmed.split('\n')[0].trim().slice(0, 180) || trimmed.slice(0, 180);
+                    const res = await fetch(`/api/recurring/templates/${encodeURIComponent(editingTemplate.id)}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ title: firstLine, description: trimmed }),
+                    });
+                    const payload = await res.json();
+                    if (!res.ok || !payload.success) throw new Error(payload.error || 'Failed to update task description');
+                    const updatedTemplate: RecurringTemplate = payload.data || {
+                      ...editingTemplate,
+                      title: firstLine,
+                      description: trimmed,
+                    };
+                    setTemplates(prev => {
+                      const next = prev.map(t => (t.id === editingTemplate.id ? updatedTemplate : t));
+                      userTasklistCache.set(selectedUser.uid, { templates: next, fetchedAt: Date.now() });
+                      return next;
+                    });
+                    toast.success('Task description updated');
+                    setEditingTemplate(null);
+                  } catch (err: any) {
+                    toast.error(err.message || 'Failed to update task description');
+                  } finally {
+                    setSavingEditDesc(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50"
+              >
+                {savingEditDesc && <Loader2 size={13} className="animate-spin" />}
+                Save Description
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
