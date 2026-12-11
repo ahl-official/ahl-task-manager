@@ -693,9 +693,11 @@ async function refreshDelegationMisSnapshot(env, uid, targetWeek) {
     const week = targetWeek || currentMisWeekPeriod();
     const final = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,''),NULLIF(t.start_date,''),NULLIF(t.completed_at,'')),'+5 hours','+30 minutes')";
     const completedIst = "date(NULLIF(t.completed_at,''),'+5 hours','+30 minutes')";
-    const dueIst = "date(NULLIF(t.end_date,''),'+5 hours','+30 minutes')";
+    // A revised (delayed_date) due date takes priority — a task delivered on or before
+    // its latest approved due date is on time, even if that date was extended at some point.
+    const dueIst = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,'')),'+5 hours','+30 minutes')";
     const done = "t.status IN ('Completed','Verified','Shifted (Completed)','Shifted (Verified)')";
-    const late = `(NULLIF(t.delayed_date,'') IS NOT NULL OR (${completedIst} IS NOT NULL AND ${dueIst} IS NOT NULL AND ${completedIst}>${dueIst}))`;
+    const late = `(${completedIst} IS NOT NULL AND ${dueIst} IS NOT NULL AND ${completedIst}>${dueIst})`;
     const row = await env.DB.prepare(
       `SELECT COALESCE(NULLIF(u.name,''),t.assigned_to_name) AS name,COALESCE(NULLIF(u.department,''),t.department) AS department,u.wa_number AS waNumber,
         COUNT(*) AS planned,SUM(CASE WHEN ${done} THEN 1 ELSE 0 END) AS done,

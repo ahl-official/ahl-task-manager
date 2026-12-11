@@ -700,8 +700,9 @@ export async function routeReadOptimizations(req,env,url,mapTask=row=>row){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(start||'')||!/^\d{4}-\d{2}-\d{2}$/.test(end||'')||start>end)throw new Error('Invalid MIS week');
     const final="date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,'')),'+5 hours','+30 minutes')";
     const completedIst="date(NULLIF(t.completed_at,''),'+5 hours','+30 minutes')";
-    const endIst="date(NULLIF(t.end_date,''),'+5 hours','+30 minutes')";
-    const isLate=`(NULLIF(t.delayed_date,'') IS NOT NULL OR (${completedIst} IS NOT NULL AND ${endIst} IS NOT NULL AND ${completedIst}>${endIst}))`;
+    // A revised (delayed_date) due date takes priority — a task delivered on or before
+    // its latest approved due date is on time, even if that date was extended at some point.
+    const isLate=`(${completedIst} IS NOT NULL AND ${final} IS NOT NULL AND ${completedIst}>${final})`;
     const done="t.status IN ('Completed','Verified','Shifted (Completed)','Shifted (Verified)')";
     const result=await env.DB.prepare(`SELECT t.assigned_to AS uid,COALESCE(NULLIF(u.name,''),t.assigned_to_name) AS name,COALESCE(NULLIF(u.department,''),t.department) AS department,u.wa_number AS waNumber,COUNT(*) AS planned,SUM(CASE WHEN t.status IN ('In Progress','Shifted (In Progress)') THEN 1 ELSE 0 END) AS active,SUM(CASE WHEN t.status IN ('Pending','Pending Accept','Shifted (Pending Accept)') THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN t.status IN ('Completed','Verified','Shifted (Completed)','Shifted (Verified)') THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status='Overdue' OR (t.status IN ('Pending','Pending Accept','In Progress','Delay Requested','Shifted (In Progress)') AND date(t.end_date,'+5 hours','+30 minutes')<date('now','+5 hours','+30 minutes')) THEN 1 ELSE 0 END) AS overdue,SUM(CASE WHEN ${done} THEN 1 ELSE 0 END) AS done,SUM(CASE WHEN ${done} AND NOT ${isLate} THEN 1 ELSE 0 END) AS onTime FROM tasks_current t LEFT JOIN users u ON u.uid=t.assigned_to WHERE t.status NOT IN ('Deleted','Dead') AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') AND ${final}>=? AND ${final}<=? GROUP BY t.assigned_to,COALESCE(NULLIF(u.name,''),t.assigned_to_name),COALESCE(NULLIF(u.department,''),t.department),u.wa_number`).bind(start,end).all();
     return json(result.results||[]);
