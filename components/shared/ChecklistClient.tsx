@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, MessageSquare, Loader2, MoreVertical, RotateCcw, Search, X, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { namesEqual, normalizePersonName } from '@/lib/utils/names';
@@ -112,6 +112,9 @@ export default function ChecklistClient({
   const [shiftTarget, setShiftTarget] = useState<ChecklistRow | null>(null);
   const [shiftTargetUid, setShiftTargetUid] = useState<string>('');
   const [isShifting, setIsShifting] = useState(false);
+  const [editDescTarget, setEditDescTarget] = useState<ChecklistRow | null>(null);
+  const [editDescValue, setEditDescValue] = useState('');
+  const [isSavingDesc, setIsSavingDesc] = useState(false);
   const [allUsers, setAllUsers] = useState<{ uid: string; name: string; department: string }[]>([]);
   const fetchedChecklistKeys = useRef<Set<string>>(new Set());
 
@@ -1359,7 +1362,19 @@ export default function ChecklistClient({
                               className="fixed inset-0 z-20"
                               onClick={() => setOpenMenuRowId(null)}
                             />
-                            <div className="absolute right-0 top-full mt-1 z-30 w-36 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                            <div className="absolute right-0 top-full mt-1 z-30 w-44 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuRowId(null);
+                                  setEditDescTarget(row);
+                                  setEditDescValue(row.description || row.title || '');
+                                }}
+                                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-600 transition"
+                              >
+                                <Pencil size={14} className="text-gray-400" />
+                                Edit description
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1403,6 +1418,88 @@ export default function ChecklistClient({
           </div>
         )}
       </div>
+
+      {isAdmin && editDescTarget && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-gray-900">Edit Checklist Task Description</h2>
+                <p className="mt-1 text-xs text-gray-500">
+                  {editDescTarget.taskId} · {editDescTarget.category} · {editDescTarget.userName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditDescTarget(null)}
+                disabled={isSavingDesc}
+                className="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <label className="label">Task Description</label>
+            <textarea
+              value={editDescValue}
+              onChange={e => setEditDescValue(e.target.value)}
+              rows={4}
+              maxLength={2000}
+              placeholder="Enter task description..."
+              className="input resize-y"
+              disabled={isSavingDesc}
+            />
+            <p className="mt-1.5 text-[11px] text-gray-400">
+              Updates the recurring task template and all pending/upcoming occurrences. Completed history stays unchanged.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditDescTarget(null)}
+                disabled={isSavingDesc}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSavingDesc || !editDescValue.trim()}
+                onClick={async () => {
+                  const trimmed = editDescValue.trim();
+                  if (!trimmed) return;
+                  setIsSavingDesc(true);
+                  try {
+                    const firstLine = trimmed.split('\n')[0].trim().slice(0, 180) || trimmed.slice(0, 180);
+                    const res = await fetch(`/api/recurring/templates/${encodeURIComponent(editDescTarget.taskId)}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ title: firstLine, description: trimmed }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update task description');
+                    for (const key of Object.keys(moduleChecklistCache)) delete moduleChecklistCache[key];
+                    setRows(prev => prev.map(r => (
+                      r.taskId === editDescTarget.taskId && !r.completed && r.status !== 'Verified' && !r.dead
+                        ? { ...r, title: firstLine, description: trimmed }
+                        : r
+                    )));
+                    toast.success('Checklist task description updated');
+                    setEditDescTarget(null);
+                  } catch (err: any) {
+                    toast.error(err.message || 'Failed to update task description');
+                  } finally {
+                    setIsSavingDesc(false);
+                  }
+                }}
+                className="btn-primary"
+              >
+                {isSavingDesc ? <Loader2 size={14} className="animate-spin" /> : null}
+                Save Description
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isAdmin && shiftTarget && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true">
