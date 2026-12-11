@@ -21,10 +21,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Task ID and target user are required' }, { status: 400 });
     }
 
-    if (session.role === 'intern') {
-      return NextResponse.json({ success: false, error: 'Interns cannot shift tasks' }, { status: 403 });
-    }
-
     const task = await adminGetTask(taskId);
     if (!task) {
       return NextResponse.json({ success: false, error: 'Task not found' }, { status: 404 });

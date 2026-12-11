@@ -88,7 +88,6 @@ export function canUserShiftTask(
   task: { assignedTo: string; status: string; category?: string; isShifted?: boolean; childTaskId?: string } | null | undefined,
 ): boolean {
   if (!user || !task) return false;
-  if (user.role === 'intern') return false;
 
   // Shifting only works on One Time tasks (not recurring checklist tasks like Daily, Weekly, Monthly)
   const category = (task.category || '').toLowerCase();
