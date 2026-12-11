@@ -43,7 +43,6 @@ export async function routeLifecycle(req,env,url,h){
     assert(task,'Task not found',404);assert(!terminal(task.status)&&!legacyParent(task)&&!legacyChild(task),'This task cannot be shifted',409);
     assert(!recurring(task.category),'Only One Time tasks can be shifted');
     assert(d.actorRole==='admin'||d.actorUid===task.assigned_to,'Only assignee or admin can shift',403);
-    assert(d.actorRole!=='intern','Interns cannot shift',403);
     const target=await env.DB.prepare('SELECT * FROM users WHERE uid=?').bind(d.targetUid||'').first();
     assert(target&&target.is_active!==0,'Target user missing or inactive');assert(target.uid!==task.assigned_to,'Select a different assignee');
     const childId=await h.nextTaskId(env),now=new Date().toISOString(),status='In Progress';
