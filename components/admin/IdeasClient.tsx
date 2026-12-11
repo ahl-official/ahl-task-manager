@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Plus, Search, Settings as SettingsIcon } from 'lucide-react';
+import { Loader2, Plus, Search, Settings as SettingsIcon, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
@@ -555,7 +555,7 @@ export default function IdeasClient({
 
 function IdeaSettingsPanel({ onClose }: { onClose: () => void }) {
   const [loaded, setLoaded] = useState(false);
-  const [groupIds, setGroupIds] = useState('');
+  const [groupIds, setGroupIds] = useState<string[]>(['']);
   const [wahaSession, setWahaSession] = useState('processC');
   const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -563,7 +563,8 @@ function IdeaSettingsPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     fetch('/api/ideas/settings').then(r => r.json()).then(res => {
       if (res.success) {
-        setGroupIds((res.data.allowedGroupIds || []).join(', '));
+        const ids: string[] = res.data.allowedGroupIds || [];
+        setGroupIds(ids.length ? ids : ['']);
         setWahaSession(res.data.wahaSession || 'processC');
         setEnabled(!!res.data.enabled);
       }
@@ -578,7 +579,7 @@ function IdeaSettingsPanel({ onClose }: { onClose: () => void }) {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          allowedGroupIds: groupIds.split(',').map(s => s.trim()).filter(Boolean),
+          allowedGroupIds: groupIds.map(s => s.trim()).filter(Boolean),
           wahaSession,
           enabled,
         }),
@@ -594,27 +595,97 @@ function IdeaSettingsPanel({ onClose }: { onClose: () => void }) {
     }
   }
 
-  if (!loaded) return <div className="rounded-lg border border-gray-200 p-4 text-sm text-gray-400">Loading settings…</div>;
-
   return (
-    <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
-      <div>
-        <label className="text-xs font-medium text-gray-600">Allowed WhatsApp group ID(s), comma-separated</label>
-        <input value={groupIds} onChange={e => setGroupIds(e.target.value)} placeholder="120363198199965148@g.us" className="mt-1 w-full rounded-md border border-gray-200 px-3 py-1.5 text-sm" />
-      </div>
-      <div>
-        <label className="text-xs font-medium text-gray-600">WAHA session to listen on</label>
-        <input value={wahaSession} onChange={e => setWahaSession(e.target.value)} className="mt-1 w-full rounded-md border border-gray-200 px-3 py-1.5 text-sm" />
-        <p className="mt-1 text-[11px] text-gray-400">Swap this to test with a different number before pointing it at the real one.</p>
-      </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Enabled
-      </label>
-      <div className="flex gap-2">
-        <button onClick={save} disabled={saving} className="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button onClick={onClose} className="rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600">Close</button>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true">
+      <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+        <div className="mb-5 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Idea List Settings</h2>
+            <p className="mt-1 text-sm text-gray-500">Control which WhatsApp group(s) feed the Idea List, and whether capture is on.</p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        {!loaded ? (
+          <div className="flex items-center justify-center py-10 text-sm text-gray-400">
+            <Loader2 size={18} className="mr-2 animate-spin" /> Loading settings…
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-gray-900">Idea capture enabled</p>
+                <p className="text-xs text-gray-500">When off, `/idea` messages in the groups below are ignored entirely.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                onClick={() => setEnabled(v => !v)}
+                className={cn(
+                  'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-1',
+                  enabled ? 'bg-emerald-500' : 'bg-gray-300',
+                )}
+              >
+                <span
+                  className={cn(
+                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out',
+                    enabled ? 'translate-x-5' : 'translate-x-0',
+                  )}
+                />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-sm font-medium text-gray-700">Allowed WhatsApp groups</label>
+              <p className="mt-0.5 text-xs text-gray-500">Only `/idea` messages posted in these groups are captured. Add as many as you need.</p>
+              <div className="mt-2 space-y-2">
+                {groupIds.map((gid, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <span className="flex h-9 w-7 shrink-0 items-center justify-center text-xs font-medium text-gray-400">{i + 1}.</span>
+                    <input
+                      value={gid}
+                      onChange={e => setGroupIds(prev => prev.map((v, idx) => (idx === i ? e.target.value : v)))}
+                      placeholder="120363198199965148@g.us"
+                      className="input flex-1 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setGroupIds(prev => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : ['']))}
+                      className="shrink-0 rounded-md p-2 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                      aria-label="Remove group"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupIds(prev => [...prev, ''])}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                <Plus size={14} /> Add another group
+              </button>
+            </div>
+
+            <div>
+              <label className="text-sm font-medium text-gray-700">WAHA session to listen on</label>
+              <input value={wahaSession} onChange={e => setWahaSession(e.target.value)} className="input mt-1 text-sm" />
+              <p className="mt-1 text-xs text-gray-400">Swap this to test with a different number before pointing it at the real one.</p>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={saving} className="btn-secondary">Cancel</button>
+          <button type="button" onClick={save} disabled={saving || !loaded} className="btn-primary">
+            {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+            Save Settings
+          </button>
+        </div>
       </div>
     </div>
   );
