@@ -45,6 +45,94 @@ const USER_NAV = [
   { href: '/portal/help',        icon: HelpCircle,      label: 'Help'           },
 ];
 
+type NavItem = { href: string; icon: typeof LayoutDashboard; label: string };
+
+function SidebarContent({
+  role, session, nav, currentPath, pendingRevisions, pendingIdeaDead, onNavClick, onLogout,
+}: {
+  role: 'admin' | 'user';
+  session: SessionUser;
+  nav: NavItem[];
+  currentPath: string;
+  pendingRevisions: number | null;
+  pendingIdeaDead: number;
+  onNavClick: (href: string, event: React.MouseEvent) => void;
+  onLogout: () => void;
+}) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Logo */}
+      <div className="shrink-0 px-5 py-5 border-b border-gray-100">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center">
+            AHL
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-gray-900">Task Manager</p>
+            <p className="text-[11px] text-gray-400 capitalize">{role} portal</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Nav */}
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
+        {nav.map(({ href, icon: Icon, label }) => {
+          const active =
+            currentPath === href ||
+            (href !== '/admin' && href !== '/portal' && currentPath.startsWith(`${href}/`));
+          return (
+            <Link
+              key={href}
+              href={href}
+              prefetch={false}
+              onClick={event => onNavClick(href, event)}
+              className={cn(
+                'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors',
+                active
+                  ? 'bg-brand-50 text-brand-700'
+                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+              )}
+            >
+              <Icon size={17} className={active ? 'text-brand-600' : ''} />
+              <span className="flex-1 truncate">{label}</span>
+              {(href === '/admin/revisions' || href === '/portal/revisions') && typeof pendingRevisions === 'number' && pendingRevisions > 0 && (
+                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingRevisions}
+                </span>
+              )}
+              {href === '/admin/ideas' && pendingIdeaDead > 0 && (
+                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingIdeaDead}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* User */}
+      <div className="shrink-0 px-3 pb-4 border-t border-gray-100 pt-3">
+        <div className="flex items-center gap-3 px-3 py-2 mb-1">
+          <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 text-xs font-semibold flex items-center justify-center">
+            {session.name.slice(0, 2).toUpperCase()}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-gray-900 truncate">{session.name}</p>
+            <p className="text-[11px] text-gray-400 truncate">{session.department}</p>
+          </div>
+        </div>
+        <button
+          onClick={onLogout}
+          className="flex items-center gap-3 px-3 py-2 w-full rounded-xl text-sm text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
+        >
+          <LogOut size={15} />
+          Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Sidebar({
   role,
   session,
@@ -124,92 +212,25 @@ export default function Sidebar({
 
   const currentPath = pendingHref || pathname;
 
-  const SidebarContent = () => (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Logo */}
-      <div className="shrink-0 px-5 py-5 border-b border-gray-100">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center">
-            AHL
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-gray-900">Task Manager</p>
-            <p className="text-[11px] text-gray-400 capitalize">{role} portal</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Nav */}
-      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
-        {nav.map(({ href, icon: Icon, label }) => {
-          const active =
-            currentPath === href ||
-            (href !== '/admin' && href !== '/portal' && currentPath.startsWith(`${href}/`));
-          return (
-            <Link
-              key={href}
-              href={href}
-              prefetch={false}
-              onClick={event => {
-                setPendingHref(href);
-                setOpen(false);
-                // Other visits refresh via pathname; only an ordinary click on the current tab needs an event.
-                if (role === 'admin' && href === pathname && ['/admin', '/admin/tasks', '/admin/create-task'].includes(href)
-                  && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-                  window.dispatchEvent(new CustomEvent('verification-bell-refresh'));
-                }
-              }}
-              className={cn(
-                'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors',
-                active
-                  ? 'bg-brand-50 text-brand-700'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
-              )}
-            >
-              <Icon size={17} className={active ? 'text-brand-600' : ''} />
-              <span className="flex-1 truncate">{label}</span>
-              {(href === '/admin/revisions' || href === '/portal/revisions') && typeof pendingRevisions === 'number' && pendingRevisions > 0 && (
-                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                  {pendingRevisions}
-                </span>
-              )}
-              {href === '/admin/ideas' && pendingIdeaDead > 0 && (
-                <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                  {pendingIdeaDead}
-                </span>
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-
-      {/* User */}
-      <div className="shrink-0 px-3 pb-4 border-t border-gray-100 pt-3">
-        <div className="flex items-center gap-3 px-3 py-2 mb-1">
-          <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 text-xs font-semibold flex items-center justify-center">
-            {session.name.slice(0, 2).toUpperCase()}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-gray-900 truncate">{session.name}</p>
-            <p className="text-[11px] text-gray-400 truncate">{session.department}</p>
-          </div>
-        </div>
-        <button
-          onClick={handleLogout}
-          className="flex items-center gap-3 px-3 py-2 w-full rounded-xl text-sm text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
-        >
-          <LogOut size={15} />
-          Sign out
-        </button>
-      </div>
-    </div>
-  );
+  function onNavClick(href: string, event: React.MouseEvent) {
+    setPendingHref(href);
+    setOpen(false);
+    // Other visits refresh via pathname; only an ordinary click on the current tab needs an event.
+    if (role === 'admin' && href === pathname && ['/admin', '/admin/tasks', '/admin/create-task'].includes(href)
+      && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      window.dispatchEvent(new CustomEvent('verification-bell-refresh'));
+    }
+  }
 
   return (
     <>
       {/* Desktop sidebar */}
       <aside className="hidden md:flex flex-col w-[var(--sidebar-width)] bg-white border-r border-gray-100 shrink-0 h-screen">
-        <SidebarContent />
+        <SidebarContent
+          role={role} session={session} nav={nav} currentPath={currentPath}
+          pendingRevisions={pendingRevisions} pendingIdeaDead={pendingIdeaDead}
+          onNavClick={onNavClick} onLogout={handleLogout}
+        />
       </aside>
 
       {/* Mobile hamburger */}
@@ -228,7 +249,11 @@ export default function Sidebar({
             onClick={() => setOpen(false)}
           />
           <aside className="md:hidden fixed left-0 top-0 bottom-0 z-50 w-64 bg-white border-r border-gray-100">
-            <SidebarContent />
+            <SidebarContent
+              role={role} session={session} nav={nav} currentPath={currentPath}
+              pendingRevisions={pendingRevisions} pendingIdeaDead={pendingIdeaDead}
+              onNavClick={onNavClick} onLogout={handleLogout}
+            />
           </aside>
         </>
       )}

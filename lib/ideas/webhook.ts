@@ -190,7 +190,7 @@ export async function handleIdeaGroupMessage(params: { groupId: string; message:
 
   // Acknowledge quietly: react on the original message; only fall back to a
   // visible ✅ reply if the reaction itself fails.
-  const reacted = await sendReaction(waMessageId, '👍', effectiveSession);
+  const reacted = await sendReaction(waMessageId, '✅', effectiveSession);
   if (!reacted) {
     await sendGroupText(groupId, '✅', effectiveSession).catch(() => {});
   }
