@@ -81,6 +81,18 @@ const RISK_LABELS = {
   unscheduled: 'No dates',
 } as const;
 
+function emitTaskUpdated(taskData: any, scoreChanged = false) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('task-status-updated', { detail: taskData }));
+    if (scoreChanged) window.dispatchEvent(new CustomEvent('task-score-updated', { detail: taskData }));
+    try {
+      const bc = new BroadcastChannel('ahl-task-updates');
+      bc.postMessage({ type: 'task-updated', task: taskData });
+      bc.close();
+    } catch {}
+  }
+}
+
 function parseTime(value: string | null | undefined): number {
   if (!value) return 0;
   const time = new Date(value).getTime();
@@ -129,6 +141,10 @@ export default function TaskListClient({
   const [categoryFilter, setCategory] = useState('all');
   const [sortMode, setSortMode] = useState<'recommended' | 'newest'>(role === 'user' ? 'newest' : 'recommended');
   const [selectedTask, setSelected] = useState<TaskSerialized | null>(null);
+  // Bulk-complete selection — intentionally NOT reset by filter/search/sort changes,
+  // so a selection made before filtering survives switching filters and coming back.
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCompleting, setBulkCompleting] = useState(false);
   const [weekOnly, setWeekOnly] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [randomSeed, setRandomSeed] = useState(0);
@@ -716,6 +732,78 @@ export default function TaskListClient({
     setSelected(task);
   };
 
+  // Mirrors TaskModal's "Mark Complete" eligibility (one-time/delegation tasks the
+  // current user owns, not shifted away, not mid-revision, not HelpDesk-managed, and
+  // already has a due date so bulk completion never needs to prompt for one).
+  const isBulkCompletable = (task: TaskSerialized) => {
+    if (role !== 'user' || task.assignedTo !== currentUid) return false;
+    if (RECURRING_CATEGORIES.has(normalizeCategory(task.category))) return false;
+    if (task.createdBy === 'timely-sheet' || /^(office|salon|weekly)-/i.test(task.taskId)) return false;
+    if (String(task.notes || '').includes('[VOICEUP_ISSUE:')) return false;
+    if (!task.endDate) return false;
+    if (task.childTaskId) return false;
+    if (task.revisionStatus === 'requested') return false;
+    return ['Pending Accept', 'In Progress', 'Overdue'].includes(task.status);
+  };
+
+  const toggleBulkSelected = (taskId: string) => {
+    setBulkSelectedIds(current => {
+      const next = new Set(current);
+      if (next.has(taskId)) next.delete(taskId); else next.add(taskId);
+      return next;
+    });
+  };
+
+  const bulkSelectableVisible = visibleTasks.filter(isBulkCompletable);
+  const allVisibleSelected = bulkSelectableVisible.length > 0 && bulkSelectableVisible.every(t => bulkSelectedIds.has(t.taskId));
+
+  const toggleSelectAllVisible = () => {
+    setBulkSelectedIds(current => {
+      const next = new Set(current);
+      if (allVisibleSelected) {
+        for (const t of bulkSelectableVisible) next.delete(t.taskId);
+      } else {
+        for (const t of bulkSelectableVisible) next.add(t.taskId);
+      }
+      return next;
+    });
+  };
+
+  async function handleBulkComplete() {
+    const ids = Array.from(bulkSelectedIds).filter(id => taskItems.some(t => t.taskId === id && isBulkCompletable(t)));
+    if (ids.length === 0) return;
+    setBulkCompleting(true);
+    let succeeded = 0;
+    let failed = 0;
+    try {
+      for (const taskId of ids) {
+        try {
+          const res = await fetch(`/api/tasks/${taskId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'complete' }),
+          });
+          const data = await res.json();
+          if (!data.success) throw new Error(data.error);
+          updateTask(data.data);
+          emitTaskUpdated(data.data, true);
+          setBulkSelectedIds(current => {
+            const next = new Set(current);
+            next.delete(taskId);
+            return next;
+          });
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    } finally {
+      setBulkCompleting(false);
+    }
+    if (succeeded > 0) toast.success(`Marked ${succeeded} task${succeeded === 1 ? '' : 's'} complete`);
+    if (failed > 0) toast.error(`${failed} task${failed === 1 ? '' : 's'} could not be completed`);
+  }
+
   return (
     <>
       {limitHit && (
@@ -1007,6 +1095,45 @@ export default function TaskListClient({
         </div>
       </div>
 
+      {/* Bulk-complete bar — only ever shown on "My Tasks" (role=user), and only when
+          there's at least one completable task selected or visible to select. */}
+      {role === 'user' && (bulkSelectedIds.size > 0 || bulkSelectableVisible.length > 0) && (
+        <div className="surface-enter mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-sm">
+          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleSelectAllVisible}
+              disabled={bulkSelectableVisible.length === 0}
+              className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+            />
+            Select all completable ({bulkSelectableVisible.length})
+          </label>
+          {bulkSelectedIds.size > 0 && (
+            <>
+              <span className="text-sm font-medium text-gray-600">{bulkSelectedIds.size} selected</span>
+              <button
+                type="button"
+                onClick={handleBulkComplete}
+                disabled={bulkCompleting}
+                className="btn-primary ml-auto flex items-center gap-1.5 text-xs px-3 py-1.5"
+              >
+                {bulkCompleting && <Loader2 size={13} className="animate-spin" />}
+                Mark Complete
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkSelectedIds(new Set())}
+                disabled={bulkCompleting}
+                className="btn-secondary text-xs px-3 py-1.5"
+              >
+                Clear
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Table (Desktop) & Card List (Mobile) */}
       <div className="card surface-enter overflow-hidden p-0 border border-gray-200 shadow-sm mb-8">
         {/* Mobile Card View */}
@@ -1041,17 +1168,29 @@ export default function TaskListClient({
                 ? 'bg-amber-100 text-amber-700'
                 : (STATUS_COLORS[displayStatus as TaskSerialized['status']] || STATUS_COLORS[task.status] || 'bg-gray-100 text-gray-700');
 
+              const bulkEligible = isBulkCompletable(task);
               return (
-                <button
-                  key={rowKey}
-                  type="button"
-                  onClick={() => openTask(task)}
-                  className={cn(
-                    'w-full p-3.5 text-left transition-colors active:bg-gray-50',
-                    task.status === 'Dead' && 'bg-red-50/70',
-                    role === 'user' && task.priority === 'High' && 'border-l-2 border-l-rose-400 bg-rose-50/30',
+                <div key={rowKey} className="flex items-stretch">
+                  {role === 'user' && (
+                    <div className="flex shrink-0 items-start pl-3.5 pt-5">
+                      <input
+                        type="checkbox"
+                        checked={bulkSelectedIds.has(task.taskId)}
+                        disabled={!bulkEligible}
+                        onChange={() => toggleBulkSelected(task.taskId)}
+                        className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 disabled:opacity-0"
+                      />
+                    </div>
                   )}
-                >
+                  <button
+                    type="button"
+                    onClick={() => openTask(task)}
+                    className={cn(
+                      'flex-1 min-w-0 p-3.5 text-left transition-colors active:bg-gray-50',
+                      task.status === 'Dead' && 'bg-red-50/70',
+                      role === 'user' && task.priority === 'High' && 'border-l-2 border-l-rose-400 bg-rose-50/30',
+                    )}
+                  >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-mono text-xs font-semibold text-brand-600">{task.taskId}</span>
@@ -1085,7 +1224,8 @@ export default function TaskListClient({
                       <span className={cn('badge text-[10px]', role === 'user' && due.label === 'Due Today' ? 'bg-red-100 text-red-700' : due.color)}>{due.label}</span>
                     )}
                   </div>
-                </button>
+                  </button>
+                </div>
               );
             })
           )}
@@ -1096,6 +1236,17 @@ export default function TaskListClient({
           <table className="w-full min-w-[700px] text-sm border-collapse">
             <thead className="sticky top-0 z-20 bg-gray-50/95 backdrop-blur-sm shadow-sm">
               <tr className="border-b border-gray-200">
+                {role === 'user' && (
+                  <th className="sticky top-0 z-20 bg-gray-50/95 px-4 py-3 text-left shadow-[0_1px_0_0_rgba(0,0,0,0.06)] w-10">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      disabled={bulkSelectableVisible.length === 0}
+                      className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                    />
+                  </th>
+                )}
                 {['Task ID', 'Description', 'Assignee', 'Priority', 'Status', 'Schedule', 'Due Date', ''].map(h => (
                   <th key={h} className="sticky top-0 z-20 bg-gray-50/95 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600 shadow-[0_1px_0_0_rgba(0,0,0,0.06)]">{h}</th>
                 ))}
@@ -1104,7 +1255,7 @@ export default function TaskListClient({
             <tbody>
               {visibleTasks.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-gray-400">
+                  <td colSpan={role === 'user' ? 9 : 8} className="px-4 py-12 text-center text-sm text-gray-400">
                     {(isFetchingFilter || isSearchingServer || memberPageLoading) ? (
                       <div className="flex items-center justify-center gap-2">
                         <Loader2 size={16} className="animate-spin text-brand-600" />
@@ -1127,6 +1278,7 @@ export default function TaskListClient({
                   && ['Pending', 'In Progress', 'Shifted (Pending)', 'Shifted (In Progress)'].includes(task.recurringStatus || task.status);
                 const isOverdue = isRecurringOverdue || task.status === 'Overdue' || (Boolean(task.endDate) && indiaDayOffset(today, indiaDateKey(task.endDate!)) < 0 && ['Pending Accept', 'In Progress', 'Delay Requested'].includes(task.status));
                 const rowKey = `${task.taskId}-${task.dayKey || task.endDate || task.createdAt || ''}`;
+                const bulkEligible = isBulkCompletable(task);
                 return (
                   <tr
                     key={rowKey}
@@ -1137,6 +1289,18 @@ export default function TaskListClient({
                     )}
                     onClick={() => openTask(task)}
                   >
+                    {role === 'user' && (
+                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                        {bulkEligible && (
+                          <input
+                            type="checkbox"
+                            checked={bulkSelectedIds.has(task.taskId)}
+                            onChange={() => toggleBulkSelected(task.taskId)}
+                            className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                          />
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <span className="font-mono text-xs text-brand-600">{task.taskId}</span>
                     </td>

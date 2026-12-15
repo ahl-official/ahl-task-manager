@@ -35,6 +35,9 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // Selection is independent of rows/filters so it survives search/kind changes and pagination.
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [bulkRestoring, setBulkRestoring] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -84,13 +87,21 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
     return () => controller.abort();
   }, [load]);
 
+  function rowKey(row: DeletedRow) {
+    return `${row.kind}:${row.id}`;
+  }
+
+  async function restoreOne(row: DeletedRow) {
+    const response = await fetch('/api/deleted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id, kind: row.kind }) });
+    const payload = await response.json();
+    if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not restore task');
+  }
+
   async function restore(row: DeletedRow) {
     if (!window.confirm(`Restore ${labels[row.kind].toLowerCase()} ${row.id}?`)) return;
     setBusyId(row.id);
     try {
-      const response = await fetch('/api/deleted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id, kind: row.kind }) });
-      const payload = await response.json();
-      if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not restore task');
+      await restoreOne(row);
       deletedPages.clear();
       sessionStorage.setItem('ahl-checklist-restored-at', String(Date.now()));
       window.dispatchEvent(new CustomEvent('app-global-refresh', { detail: { scope: 'all' } }));
@@ -101,6 +112,62 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
     } finally {
       setBusyId('');
     }
+  }
+
+  function toggleSelected(key: string) {
+    setSelectedKeys(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+
+  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every(row => selectedKeys.has(rowKey(row)));
+
+  function toggleSelectAllVisible() {
+    setSelectedKeys(current => {
+      const next = new Set(current);
+      if (allVisibleSelected) {
+        for (const row of visibleRows) next.delete(rowKey(row));
+      } else {
+        for (const row of visibleRows) next.add(rowKey(row));
+      }
+      return next;
+    });
+  }
+
+  async function bulkRestore() {
+    const targets = rows.filter(row => selectedKeys.has(rowKey(row)));
+    if (targets.length === 0) return;
+    if (!window.confirm(`Restore ${targets.length} selected task(s)?`)) return;
+    setBulkRestoring(true);
+    let succeeded = 0;
+    let failed = 0;
+    try {
+      for (const row of targets) {
+        try {
+          await restoreOne(row);
+          setSelectedKeys(current => {
+            const next = new Set(current);
+            next.delete(rowKey(row));
+            return next;
+          });
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    } finally {
+      setBulkRestoring(false);
+    }
+    if (succeeded > 0) {
+      deletedPages.clear();
+      sessionStorage.setItem('ahl-checklist-restored-at', String(Date.now()));
+      window.dispatchEvent(new CustomEvent('app-global-refresh', { detail: { scope: 'all' } }));
+      toast.success(`Restored ${succeeded} task${succeeded === 1 ? '' : 's'}`);
+      await load();
+    }
+    if (failed > 0) toast.error(`${failed} task${failed === 1 ? '' : 's'} could not be restored`);
   }
 
   return <div className="p-4 sm:p-6 space-y-5">
@@ -135,10 +202,41 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
       </div>
     </div>
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+    {(selectedKeys.size > 0 || visibleRows.length > 0) && (
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-sm">
+        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+          <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible}
+            disabled={visibleRows.length === 0} className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
+          Select all visible ({visibleRows.length})
+        </label>
+        {selectedKeys.size > 0 && (
+          <>
+            <span className="text-sm font-medium text-gray-600">{selectedKeys.size} selected</span>
+            <button type="button" onClick={() => void bulkRestore()} disabled={bulkRestoring}
+              className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white ml-auto disabled:opacity-50">
+              {bulkRestoring ? 'Restoring…' : 'Undo delete (selected)'}
+            </button>
+            <button type="button" onClick={() => setSelectedKeys(new Set())} disabled={bulkRestoring}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-700 disabled:opacity-50">
+              Clear
+            </button>
+          </>
+        )}
+      </div>
+    )}
     <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
       <table className="min-w-full text-sm">
-        <thead className="bg-gray-50 text-left text-gray-600"><tr><th className="px-4 py-3">Task</th><th className="px-4 py-3">Type</th><th className="px-4 py-3">Assigned To</th><th className="px-4 py-3">Deleted</th><th className="px-4 py-3">Action</th></tr></thead>
-        <tbody className="divide-y divide-gray-100">{visibleRows.map(row => <tr key={`${row.kind}:${row.id}`}>
+        <thead className="bg-gray-50 text-left text-gray-600"><tr>
+          <th className="w-10 px-4 py-3">
+            <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible}
+              disabled={visibleRows.length === 0} className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
+          </th>
+          <th className="px-4 py-3">Task</th><th className="px-4 py-3">Type</th><th className="px-4 py-3">Assigned To</th><th className="px-4 py-3">Deleted</th><th className="px-4 py-3">Action</th></tr></thead>
+        <tbody className="divide-y divide-gray-100">{visibleRows.map(row => <tr key={rowKey(row)}>
+          <td className="px-4 py-3">
+            <input type="checkbox" checked={selectedKeys.has(rowKey(row))} onChange={() => toggleSelected(rowKey(row))}
+              className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
+          </td>
           <td className="max-w-xl px-4 py-3"><span className="font-medium text-gray-900">{row.id}</span><span className="ml-2 text-gray-600">{row.description}</span>{row.dueDate && <span className="block text-xs text-gray-500">Due {row.dueDate}</span>}</td>
           <td className="px-4 py-3">{labels[row.kind]}</td><td className="px-4 py-3">{row.assignedToName || '—'}</td>
           <td className="px-4 py-3 text-gray-500">
