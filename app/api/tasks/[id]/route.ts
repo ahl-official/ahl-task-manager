@@ -11,9 +11,51 @@ import { cfApi, hasCloudflareApi } from '@/lib/cloudflare/api';
 import { cfTask } from '@/lib/cloudflare/models';
 import { updateTaskInReadCache } from '@/lib/firebase/readCache';
 import { indiaDayOffset, indiaTodayKey } from '@/lib/utils/indiaDate';
+import { isAuthorizedSecret } from '@/lib/utils/secretAuth';
+
+const AUTOMATION_UID = 'automation-system';
+
+// Same server credential check as POST /api/tasks. A valid secret takes precedence over cookies.
+function isAutomationRequest(req: NextRequest): boolean {
+  const authHeader = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || req.headers.get('x-api-secret');
+  return isAuthorizedSecret(authHeader, [
+    process.env.API_SHARED_SECRET,
+    process.env.API_SHARED_SECRET_PREVIOUS,
+    process.env.TASK_CREATION_SECRET,
+  ]);
+}
+
+const AUTOMATION_SESSION = {
+  uid: AUTOMATION_UID,
+  name: 'Automation',
+  waNumber: '',
+  role: 'admin' as const,
+  department: 'Management',
+};
 
 // GET /api/tasks/[id]
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
+  if (isAutomationRequest(req)) {
+    // Automation can read back only the tasks it created, and only a few fields.
+    const task = await adminGetTask(params.id);
+    if (!task) return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
+    if (task.createdBy !== AUTOMATION_UID) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+    const s = serializeTask(task);
+    return NextResponse.json({
+      success: true,
+      data: {
+        taskId: s.taskId,
+        status: s.status,
+        assignedToName: s.assignedToName,
+        endDate: s.endDate,
+        completedAt: s.completedAt,
+        updatedAt: s.updatedAt,
+      },
+    });
+  }
+
   const session = await getSession();
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
@@ -30,16 +72,30 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 // PATCH /api/tasks/[id]
 // Body: { action: 'accept' | 'set-dates' | 'complete' | 'verify' | 'dead' | 'remark' | 'revive' | 'update-priority' }
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getSession();
+  const isAutomation = isAutomationRequest(req);
+  const session = isAutomation ? AUTOMATION_SESSION : await getSession();
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
   const task = await adminGetTask(params.id);
   if (!task) return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
-  if (!canViewTask(session, task)) {
-    return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
-  }
 
   const { action, startDate, endDate, priority, remark = '', handoffUid } = await req.json();
+
+  if (isAutomation) {
+    // Automation may only flag Dead, and only on tasks it created itself.
+    if (action !== 'dead') {
+      return NextResponse.json({ success: false, error: 'Only the dead action is allowed with the API secret' }, { status: 403 });
+    }
+    if (task.createdBy !== AUTOMATION_UID) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+    if (task.status === 'Dead') {
+      // Already closed: nothing to change.
+      return NextResponse.json({ success: true, data: serializeTask(task), message: 'Task is already Dead' });
+    }
+  } else if (!canViewTask(session, task)) {
+    return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+  }
   const now = Timestamp.now();
   const isAdmin = session.role === 'admin';
   const actorIsAssignee = task.assignedTo === session.uid;
