@@ -45,7 +45,27 @@ async function ensureIdeasTables(env) {
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS idea_counters (id TEXT PRIMARY KEY, current_value INTEGER NOT NULL)`).run();
   await env.DB.prepare(`INSERT OR IGNORE INTO idea_counters (id, current_value) VALUES ('ideas', 1000)`).run();
+
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS idea_remarks (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL,
+    author_uid TEXT,
+    author_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_idea_remarks_idea ON idea_remarks(idea_id, created_at)`).run().catch(() => null);
   ideasTablesReady = true;
+}
+
+let remarkCounterReady = false;
+async function nextRemarkId(env) {
+  if (!remarkCounterReady) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO idea_counters (id, current_value) VALUES ('idea_remarks', 0)`).run();
+    remarkCounterReady = true;
+  }
+  const row = await env.DB.prepare(`UPDATE idea_counters SET current_value = current_value + 1 WHERE id = 'idea_remarks' RETURNING current_value`).first();
+  return `remark_${row.current_value}`;
 }
 
 async function nextIdeaId(env) {
@@ -84,8 +104,22 @@ function ideaFromRow(row) {
     deadDecidedBy: row.dead_decided_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    remarksCount: Number(row.remarks_count || 0),
   };
 }
+
+function remarkFromRow(row) {
+  return {
+    id: row.id,
+    ideaId: row.idea_id,
+    authorUid: row.author_uid,
+    authorName: row.author_name,
+    text: row.text,
+    createdAt: row.created_at,
+  };
+}
+
+const REMARKS_COUNT_SELECT = `(SELECT COUNT(*) FROM idea_remarks WHERE idea_remarks.idea_id = ideas.id) AS remarks_count`;
 
 export async function routeIdeas(req, env, url) {
   const path = url.pathname;
@@ -139,21 +173,60 @@ export async function routeIdeas(req, env, url) {
     if (path === '/ideas' && req.method === 'GET') {
       await ensureIdeasTables(env);
       const status = url.searchParams.get('status');
+      const cursor = url.searchParams.get('cursor'); // "<createdAtIso>|<id>" — strictly older than this
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '50', 10) || 50, 1), 200);
       const clauses = [], binds = [];
       if (status) { clauses.push('status = ?'); binds.push(status); }
+      if (cursor) {
+        const sep = cursor.lastIndexOf('|');
+        if (sep > 0) {
+          const cCreatedAt = cursor.slice(0, sep), cId = cursor.slice(sep + 1);
+          clauses.push('(created_at < ? OR (created_at = ? AND id < ?))');
+          binds.push(cCreatedAt, cCreatedAt, cId);
+        }
+      }
       const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
-      const result = await env.DB.prepare(`SELECT * FROM ideas ${where} ORDER BY created_at DESC LIMIT 500`).bind(...binds).all();
+      const result = await env.DB.prepare(`SELECT *, ${REMARKS_COUNT_SELECT} FROM ideas ${where} ORDER BY created_at DESC, id DESC LIMIT ?`).bind(...binds, limit + 1).all();
+      const rows = result.results || [];
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const last = page[page.length - 1];
       // Department scoping happens in the Next.js API layer (volumes here are small
       // enough that filtering a parsed people[] array isn't worth a JSON1 query).
-      return json({ success: true, data: (result.results || []).map(ideaFromRow) });
+      return json({ success: true, data: { items: page.map(ideaFromRow), hasMore, nextCursor: hasMore && last ? `${last.created_at}|${last.id}` : null } });
     }
 
     const single = path.match(/^\/ideas\/([^/]+)$/);
     if (single && req.method === 'GET') {
       await ensureIdeasTables(env);
-      const row = await env.DB.prepare(`SELECT * FROM ideas WHERE id = ?`).bind(decodeURIComponent(single[1])).first();
+      const row = await env.DB.prepare(`SELECT *, ${REMARKS_COUNT_SELECT} FROM ideas WHERE id = ?`).bind(decodeURIComponent(single[1])).first();
       if (!row) return json({ success: false, error: 'Not found' }, { status: 404 });
       return json({ success: true, data: ideaFromRow(row) });
+    }
+
+    const remarks = path.match(/^\/ideas\/([^/]+)\/remarks$/);
+    if (remarks && req.method === 'GET') {
+      await ensureIdeasTables(env);
+      const ideaId = decodeURIComponent(remarks[1]);
+      const result = await env.DB.prepare(`SELECT * FROM idea_remarks WHERE idea_id = ? ORDER BY created_at ASC`).bind(ideaId).all();
+      return json({ success: true, data: (result.results || []).map(remarkFromRow) });
+    }
+
+    if (remarks && req.method === 'POST') {
+      await ensureIdeasTables(env);
+      const ideaId = decodeURIComponent(remarks[1]);
+      const idea = await env.DB.prepare(`SELECT id FROM ideas WHERE id = ?`).bind(ideaId).first();
+      if (!idea) return json({ success: false, error: 'Idea not found' }, { status: 404 });
+      const d = await req.json();
+      const text = String(d.text || '').trim();
+      if (!text || text.length > 2000) return json({ success: false, error: 'Remark text is required (up to 2000 characters)' }, { status: 400 });
+      const authorName = String(d.authorName || '').trim();
+      if (!authorName) return json({ success: false, error: 'authorName is required' }, { status: 400 });
+      const id = await nextRemarkId(env);
+      const now = nowIso();
+      await env.DB.prepare(`INSERT INTO idea_remarks (id, idea_id, author_uid, author_name, text, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind(id, ideaId, d.authorUid || null, authorName, text, now).run();
+      return json({ success: true, data: { id, ideaId, authorUid: d.authorUid || null, authorName, text, createdAt: now } }, { status: 201 });
     }
 
     if (single && req.method === 'PATCH') {

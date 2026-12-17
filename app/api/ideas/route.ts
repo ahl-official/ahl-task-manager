@@ -29,6 +29,7 @@ export interface Idea {
   deadDecidedBy: string | null;
   createdAt: string;
   updatedAt: string;
+  remarksCount: number;
 }
 
 export async function GET(req: NextRequest) {
@@ -38,24 +39,34 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const status = searchParams.get('status') || undefined;
+  const cursor = searchParams.get('cursor') || undefined;
+  const limit = searchParams.get('limit') || undefined;
   const isAdmin = session.role === 'admin';
 
   try {
     const qs = new URLSearchParams();
     if (status) qs.set('status', status);
-    const raw = await cfApi<Idea[]>(`/ideas${qs.toString() ? `?${qs}` : ''}`);
+    if (cursor) qs.set('cursor', cursor);
+    if (limit) qs.set('limit', limit);
+    const raw = await cfApi<{ items: Idea[]; hasMore: boolean; nextCursor: string | null }>(`/ideas${qs.toString() ? `?${qs}` : ''}`);
     // Once every tagged person has had their task created, the idea has transformed
     // wholly into (that many) tasks — it drops out of the Idea List entirely rather
     // than lingering with a "Task created" badge. Partial conversion (2 tagged, only
     // 1 done) still shows, since the other person's work hasn't been created yet.
-    const all = raw.filter(idea => !(idea.people.length > 0 && idea.people.every(p => p.taskCreated)));
+    const all = raw.items.filter(idea => !(idea.people.length > 0 && idea.people.every(p => p.taskCreated)));
     // Visibility: admin sees everything; everyone else only sees ideas where at
     // least one tagged person shares their department (visibility is department-based,
     // not role-based — interns can see these, they just can't create a task from them).
     const data = isAdmin
       ? all
       : all.filter(idea => idea.people.some(p => p.department === session.department));
-    return NextResponse.json({ success: true, data, meta: { isAdmin, role: session.role, department: session.department } });
+    return NextResponse.json({
+      success: true,
+      data,
+      hasMore: raw.hasMore,
+      nextCursor: raw.nextCursor,
+      meta: { isAdmin, role: session.role, department: session.department },
+    });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message || 'Failed to fetch ideas' }, { status: 500 });
   }

@@ -135,7 +135,11 @@ export async function POST(req: NextRequest) {
     }))!;
 
     const requestedDateStr = isDead ? null : String(requestedDate).slice(0, 10);
-    const newStatus = isDead ? 'Dead Requested' : ((isDueDate || task.status === 'In Progress' || task.status === 'Pending Accept') ? 'Delay Requested' : task.status);
+    const newStatus = isDead
+      ? 'Dead Requested'
+      : isDueDate
+      ? ((task.status === 'Pending Accept' || task.status === 'In Progress') ? 'In Progress' : task.status)
+      : ((task.status === 'In Progress' || task.status === 'Pending Accept') ? 'Delay Requested' : task.status);
 
     const timestamp = new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',
@@ -151,7 +155,7 @@ export async function POST(req: NextRequest) {
       method: 'PATCH',
       body: JSON.stringify({
         revisionStatus: 'requested',
-        ...(isDueDate ? { endDate: requestedDateStr, ...(startDate ? { startDate } : {}) } : {}),
+        ...(isDueDate && startDate ? { startDate } : {}),
         delayedDate: requestedDateStr,
         delayReason: cleanReason,
         status: newStatus,
@@ -161,7 +165,7 @@ export async function POST(req: NextRequest) {
 
     updateTaskInReadCache(taskId, {
       revisionStatus: 'requested',
-      ...(isDueDate ? { endDate: requestedDateStr, ...(startDate ? { startDate } : {}) } : {}),
+      ...(isDueDate && startDate ? { startDate } : {}),
       delayedDate: requestedDateStr,
       delayReason: cleanReason,
       status: newStatus,
@@ -183,6 +187,10 @@ export async function POST(req: NextRequest) {
     if (isDead) {
       await adminLog('REVISION_REQUESTED_PORTAL', `Dead status requested for ${taskId} by ${session.name}`, {
         taskId, uid: session.uid, meta: { type: 'dead' },
+      }).catch(() => {});
+    } else if (isDueDate) {
+      await adminLog('REVISION_REQUESTED_PORTAL', `Due date approval requested for ${taskId} by ${session.name}`, {
+        taskId, uid: session.uid, meta: { type: 'due_date' },
       }).catch(() => {});
     } else {
       // Notify handoff for date extension

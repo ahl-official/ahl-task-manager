@@ -1,12 +1,21 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Plus, Search, Settings as SettingsIcon, Trash2, X } from 'lucide-react';
+import { ChevronDown, Loader2, MessageSquare, Plus, Search, Settings as SettingsIcon, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { ideaTaskDescription } from '@/lib/ideas/taskDescription';
 import { canAssignTask } from '@/lib/utils/hierarchy';
 import type { UserRole } from '@/types';
+
+interface IdeaRemark {
+  id: string;
+  ideaId: string;
+  authorUid: string | null;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
 
 interface IdeaPerson {
   uid: string | null;
@@ -29,6 +38,7 @@ interface Idea {
   deadRemark: string | null;
   deadRequestedBy: string | null;
   createdAt: string;
+  remarksCount: number;
 }
 
 type ActiveUser = { uid: string; name: string; department: string; role: UserRole };
@@ -56,10 +66,22 @@ export default function IdeasClient({
 }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<(typeof TABS)[number]>('All');
+  const [departmentFilter, setDepartmentFilter] = useState('All');
+  const [creatorFilter, setCreatorFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [openRemarksId, setOpenRemarksId] = useState<string | null>(null);
+  const [remarksByIdea, setRemarksByIdea] = useState<Record<string, IdeaRemark[]>>({});
+  const [remarksLoading, setRemarksLoading] = useState<string | null>(null);
+  const [remarkDraft, setRemarkDraft] = useState('');
+  const [savingRemark, setSavingRemark] = useState(false);
   const [showCreateIdea, setShowCreateIdea] = useState(false);
   const [ideaDraft, setIdeaDraft] = useState('');
   const [ideaDraftUids, setIdeaDraftUids] = useState<string[]>([]);
@@ -85,6 +107,8 @@ export default function IdeasClient({
       const data = await res.json();
       if (!data.success) throw new Error(data.error);
       setIdeas(data.data);
+      setHasMore(Boolean(data.hasMore));
+      setNextCursor(data.nextCursor || null);
     } catch (err: any) {
       setLoadError(true);
       toast.error(err.message || 'Failed to load ideas');
@@ -93,7 +117,71 @@ export default function IdeasClient({
     }
   }
 
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`/api/ideas?cursor=${encodeURIComponent(nextCursor)}`);
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      setIdeas(current => {
+        const seen = new Set(current.map(idea => idea.id));
+        return [...current, ...data.data.filter((idea: Idea) => !seen.has(idea.id))];
+      });
+      setHasMore(Boolean(data.hasMore));
+      setNextCursor(data.nextCursor || null);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to load more ideas');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
+  async function loadRemarks(ideaId: string) {
+    setRemarksLoading(ideaId);
+    try {
+      const res = await fetch(`/api/ideas/${encodeURIComponent(ideaId)}/remarks`);
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      setRemarksByIdea(current => ({ ...current, [ideaId]: data.data }));
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to load remarks');
+    } finally {
+      setRemarksLoading(null);
+    }
+  }
+
+  function toggleRemarks(ideaId: string) {
+    setOpenRemarksId(current => {
+      const next = current === ideaId ? null : ideaId;
+      if (next && !remarksByIdea[next]) void loadRemarks(next);
+      return next;
+    });
+  }
+
+  async function submitRemark(idea: Idea) {
+    const text = remarkDraft.trim();
+    if (!text) return;
+    setSavingRemark(true);
+    try {
+      const res = await fetch(`/api/ideas/${encodeURIComponent(idea.id)}/remarks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not add remark');
+      setRemarksByIdea(current => ({ ...current, [idea.id]: [...(current[idea.id] || []), data.data] }));
+      setIdeas(current => current.map(item => item.id === idea.id ? { ...item, remarksCount: item.remarksCount + 1 } : item));
+      setRemarkDraft('');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add remark');
+    } finally {
+      setSavingRemark(false);
+    }
+  }
 
   async function patch(id: string, body: Record<string, unknown>) {
     const res = await fetch(`/api/ideas/${encodeURIComponent(id)}`, {
@@ -254,13 +342,20 @@ export default function IdeasClient({
     }
   }
 
+  const departmentOptions = useMemo(() => Array.from(new Set(ideas.flatMap(idea => idea.people.map(p => p.department)))).sort(), [ideas]);
+  const creatorOptions = useMemo(() => Array.from(new Set(ideas.map(idea => idea.createdByName).filter((name): name is string => Boolean(name)))).sort(), [ideas]);
+
   const rows = useMemo(() => ideas
     .filter(idea => tab === 'All' || idea.status === tab)
+    .filter(idea => departmentFilter === 'All' || idea.people.some(p => p.department === departmentFilter))
+    .filter(idea => creatorFilter === 'All' || idea.createdByName === creatorFilter)
+    .filter(idea => !dateFrom || idea.createdAt.slice(0, 10) >= dateFrom)
+    .filter(idea => !dateTo || idea.createdAt.slice(0, 10) <= dateTo)
     .filter(idea => !query.trim() || [idea.id, idea.content, idea.createdByName || '',
       ...idea.people.flatMap(person => [person.name || '', person.department])]
       .some(value => value.toLowerCase().includes(query.trim().toLowerCase())))
     .sort((a, b) => (isAdmin ? Number(b.status === 'Dead Requested') - Number(a.status === 'Dead Requested') : 0)
-      || Date.parse(b.createdAt) - Date.parse(a.createdAt)), [ideas, isAdmin, query, tab]);
+      || Date.parse(b.createdAt) - Date.parse(a.createdAt)), [ideas, isAdmin, query, tab, departmentFilter, creatorFilter, dateFrom, dateTo]);
   const assigningIdea = ideas.find(idea => idea.id === assigningIdeaId);
   const deadRequestIdea = ideas.find(idea => idea.id === deadRequestIdeaId);
   const pendingDeadCount = isAdmin ? ideas.filter(idea => idea.status === 'Dead Requested').length : 0;
@@ -304,11 +399,34 @@ export default function IdeasClient({
 
       {showSettings && isAdmin && <IdeaSettingsPanel onClose={() => setShowSettings(false)} />}
 
-      <div className="relative max-w-xl">
-        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input value={query} onChange={event => setQuery(event.target.value)}
-          placeholder="Search ideas, people, or departments" aria-label="Search ideas"
-          className="input !pl-9" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative max-w-xl flex-1 min-w-[220px]">
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input value={query} onChange={event => setQuery(event.target.value)}
+            placeholder="Search ideas, people, or departments" aria-label="Search ideas"
+            className="input !pl-9" />
+        </div>
+        <select value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}
+          aria-label="Filter by department" className="input w-auto text-sm">
+          <option value="All">All departments</option>
+          {departmentOptions.map(dep => <option key={dep} value={dep}>{dep}</option>)}
+        </select>
+        <select value={creatorFilter} onChange={event => setCreatorFilter(event.target.value)}
+          aria-label="Filter by creator" className="input w-auto text-sm">
+          <option value="All">All creators</option>
+          {creatorOptions.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+        <input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)}
+          aria-label="From date" className="input w-auto text-sm" />
+        <span className="text-xs text-gray-400">to</span>
+        <input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)}
+          aria-label="To date" className="input w-auto text-sm" />
+        {(departmentFilter !== 'All' || creatorFilter !== 'All' || dateFrom || dateTo) && (
+          <button type="button" onClick={() => { setDepartmentFilter('All'); setCreatorFilter('All'); setDateFrom(''); setDateTo(''); }}
+            className="rounded-lg border border-gray-200 px-2.5 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50">
+            Clear filters
+          </button>
+        )}
       </div>
 
       {isAdmin && tab === 'All' && pendingDeadCount > 0 && (
@@ -446,12 +564,12 @@ export default function IdeasClient({
               });
               const available = idea.people.filter(person => !person.taskCreated && canCreateTaskFor(person)).length;
               return (
-                <div key={idea.id} className="card flex h-full flex-col gap-3 border border-gray-200 bg-white p-4 sm:p-5">
+                <div key={idea.id} className="card flex h-full flex-col gap-3 border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-brand-600">{idea.id}</span>
+                    <span className="rounded-md bg-gray-50 px-2 py-0.5 font-mono text-xs font-semibold text-brand-700">{idea.id}</span>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] text-gray-400">{formatDate(idea.createdAt)}</span>
-                      <span className={cn('badge text-[10px]', STATUS_COLORS[idea.status])}>{idea.status}</span>
+                      <span className={cn('badge text-[10px] font-semibold', STATUS_COLORS[idea.status])}>{idea.status}</span>
                     </div>
                   </div>
 
@@ -523,6 +641,50 @@ export default function IdeasClient({
                     )}
                   </div>
 
+                  <div className="border-t border-gray-100 pt-2.5">
+                    <button type="button" onClick={() => toggleRemarks(idea.id)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-gray-900">
+                      <MessageSquare size={13} />
+                      {idea.remarksCount > 0 ? `${idea.remarksCount} remark${idea.remarksCount === 1 ? '' : 's'}` : 'Add a remark'}
+                      <ChevronDown size={13} className={cn('transition-transform', openRemarksId === idea.id && 'rotate-180')} />
+                    </button>
+                    {openRemarksId === idea.id && (
+                      <div className="mt-2.5 space-y-2 rounded-lg bg-gray-50 p-3">
+                        {remarksLoading === idea.id ? (
+                          <div className="flex items-center justify-center py-3 text-gray-400"><Loader2 size={14} className="animate-spin" /></div>
+                        ) : (remarksByIdea[idea.id] || []).length === 0 ? (
+                          <p className="text-xs text-gray-400">No remarks yet.</p>
+                        ) : (
+                          <div className="max-h-48 space-y-2 overflow-y-auto">
+                            {(remarksByIdea[idea.id] || []).map(remark => (
+                              <div key={remark.id} className="rounded-md bg-white px-2.5 py-2 text-xs shadow-sm">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-gray-800">{remark.authorName}</span>
+                                  <span className="text-[10px] text-gray-400">{formatDate(remark.createdAt)}</span>
+                                </div>
+                                <p className="mt-0.5 whitespace-pre-wrap text-gray-700">{remark.text}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2 pt-1">
+                          <input
+                            value={remarkDraft}
+                            onChange={event => setRemarkDraft(event.target.value)}
+                            onKeyDown={event => { if (event.key === 'Enter' && !savingRemark) void submitRemark(idea); }}
+                            placeholder="Add a remark…"
+                            maxLength={2000}
+                            className="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs"
+                          />
+                          <button type="button" onClick={() => void submitRemark(idea)} disabled={savingRemark || !remarkDraft.trim()}
+                            className="rounded-md bg-brand-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                            {savingRemark ? 'Adding…' : 'Add'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2.5 text-xs">
                     {(isAdmin || role === 'leader') && idea.status === 'Open' && (
                       <button type="button" onClick={() => handleReassign(idea)} className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-medium text-brand-700 hover:bg-brand-100">Edit people</button>
@@ -547,6 +709,14 @@ export default function IdeasClient({
             })}
           </div>
 
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button type="button" onClick={() => void loadMore()} disabled={loadingMore}
+                className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50">
+                {loadingMore ? 'Loading…' : 'Load more ideas'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

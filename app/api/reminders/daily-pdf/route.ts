@@ -24,6 +24,15 @@ function formatTargetDate(task: Task): string {
   return `${day}-${mon}-${yr}`;
 }
 
+// task.notes accumulates every remark/dead-request/revival entry as "[TAG - date] name: text",
+// each new entry appended on its own line. Show only the latest one so the PDF stays readable.
+function latestRemark(task: Task): string {
+  const notes = String(task.notes || '').trim();
+  if (!notes) return '';
+  const entries = notes.split(/\n(?=\[)/).map(e => e.trim()).filter(Boolean);
+  return entries.length ? entries[entries.length - 1] : notes;
+}
+
 export async function GET(req: NextRequest) {
   if (!await isCronOrAdmin(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (automatedWhatsAppDisabled()) {
@@ -84,7 +93,7 @@ export async function GET(req: NextRequest) {
           tasks: userPendingTasks.map((task, idx) => ({
             srNo: idx + 1,
             description: task.description || '',
-            remarks: (task as any).remarks || (task as any).remark || '',
+            remarks: latestRemark(task),
             targetDate: formatTargetDate(task),
           })),
         });

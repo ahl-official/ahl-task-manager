@@ -40,6 +40,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
   const isAdmin = role === 'admin' || userRole === 'admin';
   const isTimelySheet = task.createdBy === 'timely-sheet' || /^(office|salon|weekly)-/i.test(task.taskId);
   const isDone = task.status === 'Completed' || task.status === 'Verified' || task.status === 'Shifted (Completed)' || task.status === 'Shifted (Verified)';
+  const isDead = task.status === 'Dead' || task.status === 'Shifted (Dead)';
   const isVoiceUpTask = String(task.notes || '').includes('[VOICEUP_ISSUE:');
   const voiceUpIssueId = String(task.notes || '').match(/\[VOICEUP_ISSUE:([^\]]+)\]/)?.[1] || null;
   const canDelete = isAdmin && !isVoiceUpTask && !isTimelySheet && !isDone && task.category === 'One Time' && !task.parentTaskId && !task.childTaskId;
@@ -67,7 +68,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isEditingChecker, setIsEditingChecker] = useState(false);
   const [selectedCheckerUid, setSelectedCheckerUid] = useState(task.handoffUid || '');
-  const [isEditingDates, setIsEditingDates] = useState(!task.endDate && !isDone && (isAssignee || isAdmin));
+  const [isEditingDates, setIsEditingDates] = useState(!task.endDate && !isDone && !isDead && task.revisionStatus !== 'requested' && (isAssignee || isAdmin));
   const [userList, setUserList] = useState((users || []).filter(u => u.isActive !== false));
   const [showDueDateApprovalModal, setShowDueDateApprovalModal] = useState(false);
   const [dueDateApprovalReason, setDueDateApprovalReason] = useState('');
@@ -83,12 +84,12 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
     const e = task.endDate ? (typeof task.endDate === 'string' ? task.endDate.split('T')[0] : '') : '';
     setAcceptStartDate(s);
     setAcceptEndDate(e);
-    if (!task.endDate && !isDone && (isAssignee || isAdmin)) {
+    if (!task.endDate && !isDone && !isDead && task.revisionStatus !== 'requested' && (isAssignee || isAdmin)) {
       setIsEditingDates(true);
     } else {
       setIsEditingDates(false);
     }
-  }, [task.startDate, task.endDate, task.taskId, isDone, isAssignee, isAdmin]);
+  }, [task.startDate, task.endDate, task.taskId, task.revisionStatus, isDone, isDead, isAssignee, isAdmin]);
 
   useEffect(() => {
     if (users?.length) setUserList(users.filter(u => u.isActive !== false));
@@ -254,12 +255,11 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
       toast.success('Due date submitted for Admin approval');
       const updatedTask: TaskSerialized = {
         ...task,
-        endDate: pendingApprovalDates.endDate,
         startDate: pendingApprovalDates.startDate || task.startDate,
         delayedDate: pendingApprovalDates.endDate,
         delayReason: reason,
         revisionStatus: 'requested',
-        status: 'Delay Requested',
+        status: (task.status === 'Pending Accept' || task.status === 'In Progress') ? 'In Progress' : task.status,
       };
       setShowDueDateApprovalModal(false);
       setDueDateApprovalReason('');
