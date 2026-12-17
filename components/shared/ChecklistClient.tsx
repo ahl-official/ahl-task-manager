@@ -251,11 +251,11 @@ export default function ChecklistClient({
   const today = indiaTodayKey();
   const canBatchComplete = (row: ChecklistRow) => !row.completed && !row.dead &&
     (!row.dueDate || row.dueDate.slice(0, 10) <= today) && (isAdmin || row.canComplete);
-  // Broader than canBatchComplete: selection also feeds bulk-delete (handleBatchDelete),
-  // which has no completed/dead/due-date restriction, so admin needs to be able to select
-  // those rows too even though they're not eligible for batch-complete.
-  const canSelectRow = (row: ChecklistRow) => isAdmin ||
-    (row.canComplete && !row.dead && (!row.dueDate || row.dueDate.slice(0, 10) <= today));
+  // Broader than canBatchComplete for completed/dead rows, since selection also feeds
+  // bulk-delete (handleBatchDelete has no completed/dead restriction) — but upcoming
+  // (not-yet-due) rows are never selectable, admin included: nothing to mark complete yet.
+  const canSelectRow = (row: ChecklistRow) => (!row.dueDate || row.dueDate.slice(0, 10) <= today) &&
+    (isAdmin || (row.canComplete && !row.dead));
   const selectablePageRows = useMemo(() => visiblePageRows.filter(canSelectRow), [visiblePageRows, isAdmin, today]);
   const selectedVisibleCount = useMemo(() => visibleRows.filter(row => selectedRowIds.has(row.id)).length, [visibleRows, selectedRowIds]);
   const completedCount = useMemo(() => visibleRows.filter(row => row.completed).length, [visibleRows]);
