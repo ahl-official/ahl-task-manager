@@ -40,7 +40,7 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
   const isAdmin = role === 'admin' || userRole === 'admin';
   const isTimelySheet = task.createdBy === 'timely-sheet' || /^(office|salon|weekly)-/i.test(task.taskId);
   const isDone = task.status === 'Completed' || task.status === 'Verified' || task.status === 'Shifted (Completed)' || task.status === 'Shifted (Verified)';
-  const isDead = task.status === 'Dead' || task.status === 'Shifted (Dead)';
+  const isDead = task.status === 'Dead';
   const isVoiceUpTask = String(task.notes || '').includes('[VOICEUP_ISSUE:');
   const voiceUpIssueId = String(task.notes || '').match(/\[VOICEUP_ISSUE:([^\]]+)\]/)?.[1] || null;
   const canDelete = isAdmin && !isVoiceUpTask && !isTimelySheet && !isDone && task.category === 'One Time' && !task.parentTaskId && !task.childTaskId;
