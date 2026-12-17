@@ -3261,7 +3261,6 @@ async function routeRecurring(req, env, url) {
       if (!ids.length) return json({ success: false, error: 'No item IDs provided' }, { status: 400 });
       let deleted = 0;
       const changedWeeks = new Map();
-      const actorName = (typeof data.actor === 'object' ? data.actor?.name : typeof data.actor === 'string' ? data.actor : '') || 'Admin';
       for (let i = 0; i < ids.length; i += 50) {
         const chunk = ids.slice(i, i + 50);
         const placeholders = chunk.map(() => '?').join(',');
@@ -3270,7 +3269,7 @@ async function routeRecurring(req, env, url) {
           const week = misWeekForDate(row.due_date || row.period_key);
           if (week && !week.isCurrent) changedWeeks.set(`${row.assigned_to || row.assigned_to_name}:${week.weekStart}`, row);
         }
-        const result = await env.DB.prepare(`UPDATE recurring_period_rows SET is_deleted=1,deleted_at=?,remark_by=?,updated_at=? WHERE id IN (${placeholders}) AND is_deleted=0`).bind(nowIso(), actorName, nowIso(), ...chunk).run();
+        const result = await env.DB.prepare(`UPDATE recurring_period_rows SET is_deleted=1,deleted_at=?,updated_at=? WHERE id IN (${placeholders}) AND is_deleted=0`).bind(nowIso(), nowIso(), ...chunk).run();
         deleted += Number(result.meta?.changes || 0);
       }
       for (const row of changedWeeks.values()) await refreshChecklistMisSnapshot(env, row);
