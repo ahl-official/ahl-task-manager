@@ -251,7 +251,12 @@ export default function ChecklistClient({
   const today = indiaTodayKey();
   const canBatchComplete = (row: ChecklistRow) => !row.completed && !row.dead &&
     (!row.dueDate || row.dueDate.slice(0, 10) <= today) && (isAdmin || row.canComplete);
-  const selectablePageRows = useMemo(() => visiblePageRows.filter(canBatchComplete), [visiblePageRows, isAdmin, today]);
+  // Broader than canBatchComplete: selection also feeds bulk-delete (handleBatchDelete),
+  // which has no completed/dead/due-date restriction, so admin needs to be able to select
+  // those rows too even though they're not eligible for batch-complete.
+  const canSelectRow = (row: ChecklistRow) => isAdmin ||
+    (row.canComplete && !row.dead && (!row.dueDate || row.dueDate.slice(0, 10) <= today));
+  const selectablePageRows = useMemo(() => visiblePageRows.filter(canSelectRow), [visiblePageRows, isAdmin, today]);
   const selectedVisibleCount = useMemo(() => visibleRows.filter(row => selectedRowIds.has(row.id)).length, [visibleRows, selectedRowIds]);
   const completedCount = useMemo(() => visibleRows.filter(row => row.completed).length, [visibleRows]);
 
@@ -1217,7 +1222,7 @@ export default function ChecklistClient({
               >
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="flex items-start gap-3 min-w-0 flex-1">
-                    {canBatchComplete(row) && (
+                    {canSelectRow(row) && (
                       <div className="pt-0.5 shrink-0" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
