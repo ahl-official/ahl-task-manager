@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
@@ -109,6 +110,7 @@ export default function ChecklistClient({
   const [activeRemarkRow, setActiveRemarkRow] = useState<string | null>(null);
   const [remark, setRemark] = useState('');
   const [openMenuRowId, setOpenMenuRowId] = useState<string | null>(null);
+  const [openMenuPos, setOpenMenuPos] = useState<{ top: number; right: number } | null>(null);
   const [shiftTarget, setShiftTarget] = useState<ChecklistRow | null>(null);
   const [shiftTargetUid, setShiftTargetUid] = useState<string>('');
   const [isShifting, setIsShifting] = useState(false);
@@ -1354,24 +1356,37 @@ export default function ChecklistClient({
                       <div className="relative">
                         <button
                           type="button"
-                          onClick={() => setOpenMenuRowId(openMenuRowId === row.id ? null : row.id)}
+                          onClick={event => {
+                            if (openMenuRowId === row.id) {
+                              setOpenMenuRowId(null);
+                              setOpenMenuPos(null);
+                              return;
+                            }
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            setOpenMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+                            setOpenMenuRowId(row.id);
+                          }}
                           disabled={ticking === row.id}
                           className="btn-secondary px-2.5 py-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition"
                           title="More options"
                         >
                           <MoreVertical size={15} />
                         </button>
-                        {openMenuRowId === row.id && (
+                        {openMenuRowId === row.id && openMenuPos && createPortal(
                           <>
                             <div
                               className="fixed inset-0 z-20"
-                              onClick={() => setOpenMenuRowId(null)}
+                              onClick={() => { setOpenMenuRowId(null); setOpenMenuPos(null); }}
                             />
-                            <div className="absolute right-0 top-full mt-1 z-30 w-44 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                            <div
+                              className="fixed z-30 w-44 rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+                              style={{ top: openMenuPos.top, right: openMenuPos.right }}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
                                   setOpenMenuRowId(null);
+                                  setOpenMenuPos(null);
                                   setEditDescTarget(row);
                                   setEditDescValue(row.description || row.title || '');
                                 }}
@@ -1384,6 +1399,7 @@ export default function ChecklistClient({
                                 type="button"
                                 onClick={() => {
                                   setOpenMenuRowId(null);
+                                  setOpenMenuPos(null);
                                   setShiftTarget(row);
                                   setShiftTargetUid('');
                                 }}
@@ -1393,7 +1409,8 @@ export default function ChecklistClient({
                                 Shift task
                               </button>
                             </div>
-                          </>
+                          </>,
+                          document.body
                         )}
                       </div>
                     )}
