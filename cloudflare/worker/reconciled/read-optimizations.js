@@ -363,7 +363,7 @@ export async function routeReadOptimizations(req,env,url,mapTask=row=>row){
     if(!['due','recent','high','priority','open'].includes(mode)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day||'')||(mode==='open'&&!uid))throw new Error('Invalid reminder filter');
     const shift=(n)=>{const d=new Date(`${day}T00:00:00.000Z`);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
     const clauses=["status IN ('Pending Accept','In Progress','Delay Requested','Overdue')"],binds=[];
-    if(mode!=='high')clauses.push("LOWER(COALESCE(NULLIF(category,''),'One Time')) IN ('one time','one-time')");
+    clauses.push("LOWER(COALESCE(NULLIF(category,''),'One Time')) IN ('one time','one-time')");
     if(uid){clauses.push('assigned_to=?');binds.push(uid);}
     if(mode==='due'||mode==='recent'){
       clauses.push('end_date>=? AND end_date<?');
