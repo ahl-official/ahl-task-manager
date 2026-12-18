@@ -117,6 +117,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
       }
       if (field === 'category' && ['Daily', 'Weekly', 'Monthly'].includes(value)) {
         next.startDate = '';
+        next.priority = 'Low';
       }
       return next;
     });
@@ -201,7 +202,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
 
     setLoading(true);
     try {
-      const payload = isRecurring ? { ...form, startDate: form.endDate || indiaTodayKey() } : form;
+      const payload = isRecurring ? { ...form, startDate: form.endDate || indiaTodayKey(), priority: 'Low' } : form;
       const res = await fetch('/api/tasks', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -339,11 +340,15 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
 
         {/* Priority */}
         <div>
-          <label className="label">Priority *</label>
+          <label className={cn('label', isRecurring && 'text-gray-400')}>
+            Priority * {isRecurring && <span className="text-[11px] font-normal text-gray-400">(Always Low for recurring tasks)</span>}
+          </label>
           <select
-            value={form.priority}
+            value={isRecurring ? 'Low' : form.priority}
             onChange={e => set('priority', e.target.value)}
-            className="input"
+            disabled={isRecurring}
+            className={cn('input', isRecurring && 'bg-gray-100 text-gray-400 cursor-not-allowed select-none')}
+            title={isRecurring ? 'Recurring tasks are always Low priority' : undefined}
           >
             {PRIORITIES.map(p => <option key={p}>{p}</option>)}
           </select>
