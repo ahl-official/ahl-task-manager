@@ -3580,20 +3580,39 @@ async function routeRecurring(req, env, url) {
   return null;
 }
 __name(routeRecurring, "routeRecurring");
+async function logFailure(env, url, req, status, detail) {
+  try {
+    await log(env, "ERROR", `${req.method} ${url.pathname} failed (${status}): ${String(detail || "").slice(0, 500)}`, {
+      meta: { path: url.pathname, method: req.method, status },
+    });
+  } catch {}
+}
+__name(logFailure, "logFailure");
 var index_default = {
   async fetch(req, env) {
     const wrappedEnv = { ...env, DB: wrapDb(env.DB) };
     const url = new URL(req.url);
-    if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders(wrappedEnv) });
-    const authRoute = await routeAuth(req, wrappedEnv, url.pathname);
-    if (authRoute) return new Response(authRoute.body, { status: authRoute.status, headers: { ...Object.fromEntries(authRoute.headers), ...corsHeaders(wrappedEnv) } });
-    if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
-    const cached=getCachedRead(req,url);
-    if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});
-    const response = await routeHelpdesk(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || await routeIdeas(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
-    if(req.method!=='GET'&&response.ok){invalidateReadCache(url.pathname);await syncCachedTasksFromMutation(req,url,response);}
-    await cacheRead(req,url,response);
-    return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...corsHeaders(wrappedEnv) } });
+    try {
+      if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders(wrappedEnv) });
+      const authRoute = await routeAuth(req, wrappedEnv, url.pathname);
+      if (authRoute) return new Response(authRoute.body, { status: authRoute.status, headers: { ...Object.fromEntries(authRoute.headers), ...corsHeaders(wrappedEnv) } });
+      if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
+      const cached=getCachedRead(req,url);
+      if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});
+      const response = await routeHelpdesk(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || await routeIdeas(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
+      if (response.status >= 500) {
+        const cloned = response.clone();
+        let detail = "";
+        try { detail = (await cloned.json())?.error || ""; } catch {}
+        await logFailure(wrappedEnv, url, req, response.status, detail);
+      }
+      if(req.method!=='GET'&&response.ok){invalidateReadCache(url.pathname);await syncCachedTasksFromMutation(req,url,response);}
+      await cacheRead(req,url,response);
+      return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...corsHeaders(wrappedEnv) } });
+    } catch (err) {
+      await logFailure(wrappedEnv, url, req, 500, (err && err.stack) || (err && err.message) || String(err));
+      return json({ success: false, error: "Internal server error" }, { status: 500, headers: corsHeaders(wrappedEnv) });
+    }
   }
 };
 export {
