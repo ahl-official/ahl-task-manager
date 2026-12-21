@@ -28,8 +28,9 @@ export async function GET(req: NextRequest) {
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
-  const category = searchParams.get('category') ?? 'Daily';
-  if (!CATEGORIES.includes(category)) {
+  const rawCategory = searchParams.get('category') ?? 'Daily';
+  const category = rawCategory.toLowerCase() === 'all' ? 'All' : rawCategory;
+  if (category !== 'All' && !CATEGORIES.includes(category)) {
     return NextResponse.json({ success: false, error: 'Invalid checklist category' }, { status: 400 });
   }
 
@@ -48,6 +49,8 @@ export async function GET(req: NextRequest) {
   const userNameParam = searchParams.get('userName') || searchParams.get('assignedToName') || searchParams.get('individual') || undefined;
   const usersParam = searchParams.get('users') || undefined;
   const mineParam = searchParams.get('mine') === 'true';
+  const rawLimit = Number(searchParams.get('limit'));
+  const limitParam = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(300, Math.floor(rawLimit)) : undefined;
   const today = indiaTodayKey();
 
   if (!hasCloudflareApi()) {
@@ -93,6 +96,7 @@ export async function GET(req: NextRequest) {
       isAdmin: isAdmin && !mineParam && !userNameParam,
       startDate: startDateParam,
       endDate: endDateParam,
+      limit: limitParam,
       userFilters: selectedUsers.length > 1 ? selectedUsers : undefined,
       allForUsers: selectedUsers.length > 1 && Boolean(dateParam || (startDateParam && endDateParam)),
     });

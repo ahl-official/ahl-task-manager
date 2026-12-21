@@ -443,9 +443,10 @@ export async function getRecurringChecklistPage(params: {
   includeAllPeriods?: boolean;
   userFilters?: Array<{ uid: string; name: string }>;
   allForUsers?: boolean;
+  limit?: number;
 }): Promise<{ items: RecurringChecklistItem[]; nextCursor: string | null; hasMore: boolean }> {
   const query = new URLSearchParams({ category: params.category });
-  if (!params.allForUsers) query.set('limit', '50');
+  if (!params.allForUsers) query.set('limit', String(params.limit ?? 50));
   if (params.date) query.set('date', params.date);
   if (params.exactDate) query.set('exactDate', 'true');
   if (params.cursor) query.set('cursor', params.cursor);

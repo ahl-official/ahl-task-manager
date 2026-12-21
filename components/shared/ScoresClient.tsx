@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createTabCache } from '@/lib/utils/tabCache';
 import { creditedDone } from '@/lib/mis/sheetFormula';
 import { createPortal } from 'react-dom';
@@ -189,6 +190,18 @@ export default function ScoresClient({
   viewerRole = 'member',
   showDepartments = false,
 }: Props) {
+  const router = useRouter();
+  function openChecklistItem(item: any) {
+    const base = viewerRole === 'admin' ? '/admin/checklist' : '/portal/checklist';
+    const date = (item.dueDate || item.periodKey || '').slice(0, 10);
+    const params = new URLSearchParams({
+      category: ['Daily', 'Weekly', 'Monthly'].includes(item.category) ? item.category : 'Daily',
+      taskId: String(item.templateId || item.taskId || ''),
+      date,
+    });
+    router.push(`${base}?${params.toString()}`);
+  }
+
   const [taskItems, setTaskItems] = useState(tasks);
   const [weeklyTaskCounts, setWeeklyTaskCounts] = useState<WeeklyTaskCount[] | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
@@ -204,6 +217,8 @@ export default function ScoresClient({
   const [nameMenuOpen, setNameMenuOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isFetchingUserTasks, setIsFetchingUserTasks] = useState(false);
+  const [checklistLateItems, setChecklistLateItems] = useState<any[]>([]);
+  const [isFetchingChecklistLate, setIsFetchingChecklistLate] = useState(false);
   const [selectedPdfUsers, setSelectedPdfUsers] = useState<string[]>([]);
   const [pdfMemberQuery, setPdfMemberQuery] = useState('');
   const [pdfDownloadProgress, setPdfDownloadProgress] = useState<string | null>(null);
@@ -297,6 +312,45 @@ export default function ScoresClient({
       });
     return () => controller.abort();
   }, [selectedUser, activePeriod.weekStart, activePeriod.weekEnd]);
+
+  useEffect(() => {
+    if (!selectedUser) {
+      setChecklistLateItems([]);
+      return;
+    }
+    const identity = users.find(m => m.uid === selectedUser)
+      ?? scores.find(s => s.uid === selectedUser);
+    const userName = identity?.name || '';
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      category: 'All',
+      startDate: activePeriod.weekStart,
+      endDate: activePeriod.weekEnd,
+      userName,
+      assignedTo: selectedUser,
+      limit: '300',
+    });
+    setIsFetchingChecklistLate(true);
+    fetch(`/api/checklist?${params}`, { signal: controller.signal })
+      .then(response => response.json())
+      .then(result => {
+        if (!controller.signal.aborted && result.success && Array.isArray(result.data)) {
+          const todayKey = indiaTodayKey();
+          const late = result.data.filter((row: any) => {
+            const due = (row.dueDate || row.periodKey || '').slice(0, 10);
+            if (row.completed) return row.isOnTime === false;
+            if (row.dead) return false;
+            return Boolean(due) && due < todayKey;
+          });
+          setChecklistLateItems(late);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setIsFetchingChecklistLate(false);
+      });
+    return () => controller.abort();
+  }, [selectedUser, activePeriod.weekStart, activePeriod.weekEnd, users, scores]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -748,6 +802,9 @@ export default function ScoresClient({
     misLoading,
     isFetchingTasks: isFetchingUserTasks,
     monthlyMeta: periodMode === 'monthly' ? selectedMonthMeta : null,
+    checklistLateItems,
+    isFetchingChecklistLate,
+    onOpenChecklistItem: openChecklistItem,
   };
 
   const dateFilterBar = (
@@ -1139,7 +1196,47 @@ export default function ScoresClient({
                       <div>
                         <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-gray-500">
                           <AlertTriangle size={13} className="text-red-500" />
-                          Late tasks ({lateCount})
+                          Late checklist tasks ({checklistLateItems.length}) · click to open in Checklist
+                        </p>
+                        {checklistLateItems.length === 0 ? (
+                          <div className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
+                            {isFetchingChecklistLate ? (
+                              <div className="flex items-center justify-center gap-2">
+                                <Loader2 size={14} className="animate-spin text-brand-600" />
+                                <span>Loading checklist history...</span>
+                              </div>
+                            ) : (
+                              'No late checklist tasks in this period'
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {checklistLateItems.map(item => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => openChecklistItem(item)}
+                                className="flex w-full items-start gap-3 rounded-lg bg-red-50/50 p-3 text-left ring-1 ring-red-100 hover:bg-red-50"
+                              >
+                                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-medium text-gray-800">{item.description || item.title}</p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                                    <span className="font-mono text-[10px] text-gray-400">{item.templateId}</span>
+                                    <span className="text-[10px] text-gray-400">{formatDmy((item.dueDate || item.periodKey || '').slice(0, 10))}</span>
+                                    <span className={cn('badge text-[10px] py-0', STATUS_COLORS[item.status] ?? '')}>{item.completed ? `Late by ${item.category}` : 'Overdue'}</span>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                          <AlertTriangle size={13} className="text-red-500" />
+                          Late One Time tasks ({lateCount})
                         </p>
                         {lateTasks.length === 0 ? (
                           <div className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
@@ -1149,7 +1246,7 @@ export default function ScoresClient({
                                 <span>Loading tasks from server...</span>
                               </div>
                             ) : (
-                              'No late tasks in this period'
+                              'No late One Time tasks in this period'
                             )}
                           </div>
                         ) : (
@@ -1259,6 +1356,9 @@ function ScoreList({
   misLoading,
   isFetchingTasks,
   monthlyMeta = null,
+  checklistLateItems = [],
+  isFetchingChecklistLate = false,
+  onOpenChecklistItem,
 }: {
   scores: any[];
   onSelectUser: (uid: string) => void;
@@ -1272,6 +1372,9 @@ function ScoreList({
   misLoading?: boolean;
   isFetchingTasks?: boolean;
   monthlyMeta?: { monthStart: string; monthEnd: string; monthName: string; year: number } | null;
+  checklistLateItems?: any[];
+  isFetchingChecklistLate?: boolean;
+  onOpenChecklistItem?: (item: any) => void;
 }) {
   if (scores.length === 0) {
     return <div className="card p-10 text-center text-gray-400">No scores yet</div>;
@@ -1364,6 +1467,46 @@ function ScoreList({
                     if (mis) downloadMisPdf(mis, score.monthlyScore ?? 0, monthlyMeta);
                   }}
                 />
+
+                <div>
+                  <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                    <AlertTriangle size={13} className="text-red-500" />
+                    Late checklist tasks ({checklistLateItems.length}) · click to open in Checklist
+                  </p>
+                  {checklistLateItems.length === 0 ? (
+                    <div className="mb-4 rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
+                      {isFetchingChecklistLate ? (
+                        <div className="flex items-center justify-center gap-2">
+                          <Loader2 size={14} className="animate-spin text-brand-600" />
+                          <span>Loading checklist history...</span>
+                        </div>
+                      ) : (
+                        'No late checklist tasks in this period'
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mb-4 space-y-2">
+                      {checklistLateItems.map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onOpenChecklistItem?.(item)}
+                          className="flex w-full items-start gap-3 rounded-lg bg-red-50/50 p-3 text-left ring-1 ring-red-100 hover:bg-red-50"
+                        >
+                          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-gray-800">{item.description || item.title}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-[10px] text-gray-400">{item.templateId}</span>
+                              <span className="text-[10px] text-gray-400">{formatDmy((item.dueDate || item.periodKey || '').slice(0, 10))}</span>
+                              <span className="badge text-[10px] py-0 bg-red-100 text-red-700">{item.completed ? 'Completed late' : 'Overdue'}</span>
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 <div>
                   <p className="mb-2 text-xs font-medium text-gray-500">One Time tasks</p>
