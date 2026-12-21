@@ -1121,17 +1121,60 @@ export default function ScoresClient({
                     pdfGapPercent: mis.gapPercent,
                     pdfGapLabel: mis.gapLabel,
                   };
+                  const lateTasks = userTasks(selectedUser, 'Overdue');
+                  const lateCount = countsForUser(selectedUser).overdue;
                   return (
-                    <MisDashboard
-                      score={score}
-                      mis={mis}
-                      weekLabel={pdfWeekLabel}
-                      loading={misLoading}
-                      monthlyMeta={periodMode === 'monthly' ? selectedMonthMeta : null}
-                      onDownload={() => {
-                        downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? selectedMonthMeta : null);
-                      }}
-                    />
+                    <div className="space-y-4">
+                      <MisDashboard
+                        score={score}
+                        mis={mis}
+                        weekLabel={pdfWeekLabel}
+                        loading={misLoading}
+                        monthlyMeta={periodMode === 'monthly' ? selectedMonthMeta : null}
+                        onDownload={() => {
+                          downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? selectedMonthMeta : null);
+                        }}
+                      />
+
+                      <div>
+                        <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                          <AlertTriangle size={13} className="text-red-500" />
+                          Late tasks ({lateCount})
+                        </p>
+                        {lateTasks.length === 0 ? (
+                          <div className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-400">
+                            {isFetchingUserTasks ? (
+                              <div className="flex items-center justify-center gap-2">
+                                <Loader2 size={14} className="animate-spin text-brand-600" />
+                                <span>Loading tasks from server...</span>
+                              </div>
+                            ) : (
+                              'No late tasks in this period'
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {lateTasks.map(task => (
+                              <button
+                                key={task.taskId}
+                                type="button"
+                                onClick={() => setSelectedTask(task)}
+                                className="flex w-full items-start gap-3 rounded-lg bg-red-50/50 p-3 text-left ring-1 ring-red-100 hover:bg-red-50"
+                              >
+                                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-medium text-gray-800">{task.description}</p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                                    <span className="font-mono text-[10px] text-gray-400">{task.taskId}</span>
+                                    <span className={cn('badge text-[10px] py-0', STATUS_COLORS[task.status])}>{task.status}</span>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   );
                 })()
               ) : selectedBlock.scores.length === 0 ? (
@@ -1328,6 +1371,7 @@ function ScoreList({
                     {[
                       { label: 'All', value: 'all' as TaskFilter, count: counts.total },
                       { label: 'Done', value: 'Completed' as TaskFilter, count: counts.completed },
+                      { label: 'Late', value: 'Overdue' as TaskFilter, count: counts.overdue },
                     ].map(item => (
                       <button
                         key={item.value}
@@ -1335,7 +1379,11 @@ function ScoreList({
                         onClick={() => setFilter(item.value)}
                         className={cn(
                           'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                          filter === item.value ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-50',
+                          filter === item.value
+                            ? (item.value === 'Overdue' ? 'bg-red-600 text-white' : 'bg-brand-600 text-white')
+                            : item.value === 'Overdue' && item.count > 0
+                              ? 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
+                              : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-50',
                         )}
                       >
                         {item.label} {item.count}
