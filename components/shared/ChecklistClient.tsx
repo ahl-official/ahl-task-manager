@@ -623,9 +623,20 @@ export default function ChecklistClient({
   async function handleBatchDelete(mode: 'day' | 'whole') {
     const selectedRows = visibleRows.filter(r => selectedRowIds.has(r.id));
     if (selectedRows.length === 0) return;
-    const ids = selectedRows.map(r => r.id);
-    const templateIds = Array.from(new Set(selectedRows.map(r => r.taskId)));
-    const earliestSelectedDate = selectedRows
+    // Checkboxes stay selectable on completed/verified rows (so admin can bulk-delete a mix
+    // of pending and done rows in one pass), but "delete day" must never destroy a completed
+    // occurrence's record - only the still-pending rows in the selection are actually deleted.
+    const deletableRows = mode === 'day'
+      ? selectedRows.filter(r => !r.completed && r.status !== 'Verified')
+      : selectedRows;
+    const skippedCompleted = selectedRows.length - deletableRows.length;
+    if (deletableRows.length === 0) {
+      toast.error('All selected tasks are already completed - nothing to delete.');
+      return;
+    }
+    const ids = deletableRows.map(r => r.id);
+    const templateIds = Array.from(new Set(deletableRows.map(r => r.taskId)));
+    const earliestSelectedDate = deletableRows
       .map(row => (row.dueDate || row.periodKey).slice(0, 10))
       .filter(Boolean)
       .sort()[0];
@@ -657,7 +668,7 @@ export default function ChecklistClient({
         for (const key of Object.keys(categoryCache.current)) {
           categoryCache.current[key].rows = categoryCache.current[key].rows.filter(r => !idSet.has(r.id));
         }
-        toast.success(`Deleted ${data.data.deleted} occurrence(s). Restore them from Deleted Tasks.`);
+        toast.success(`Deleted ${data.data.deleted} occurrence(s)${skippedCompleted ? ` - skipped ${skippedCompleted} already completed` : ''}. Restore them from Deleted Tasks.`);
       } else {
         const templateSet = new Set(templateIds);
         const keepRow = (r: ChecklistRow) => !templateSet.has(r.taskId) ||
