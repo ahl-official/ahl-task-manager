@@ -1023,7 +1023,9 @@ export default function ChecklistClient({
         <div className={cn('grid gap-3', elevated ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2')}>
           {elevated && (
             <label className="space-y-1">
-              <span className="text-xs font-medium text-gray-500">Department</span>
+              <div className="flex h-4 items-center">
+                <span className="text-xs font-medium text-gray-500">Department</span>
+              </div>
               <select
                 value={department}
                 onChange={event => {
@@ -1042,7 +1044,9 @@ export default function ChecklistClient({
           )}
 
           <label className="space-y-1">
-            <span className="text-xs font-medium text-gray-500">From Date</span>
+            <div className="flex h-4 items-center">
+              <span className="text-xs font-medium text-gray-500">From Date</span>
+            </div>
             <input
               type="date"
               value={startDate}
@@ -1058,7 +1062,7 @@ export default function ChecklistClient({
           </label>
 
           <label className="space-y-1">
-            <div className="flex items-center justify-between">
+            <div className="flex h-4 items-center justify-between">
               <span className="text-xs font-medium text-gray-500">To Date</span>
               {(startDate !== indiaTodayKey() || endDate !== indiaTodayKey()) && (
                 <button
@@ -1070,7 +1074,7 @@ export default function ChecklistClient({
                     setSelectedRowIds(new Set());
                     void loadRows(category, today, today, false, selectedIndividuals, mineOnly, department);
                   }}
-                  className="text-[11px] text-brand-600 hover:text-brand-700 font-medium"
+                  className="text-[11px] leading-none text-brand-600 hover:text-brand-700 font-medium"
                 >
                   Reset Today
                 </button>
@@ -1092,7 +1096,9 @@ export default function ChecklistClient({
 
           {elevated && (
             <div className="relative space-y-1">
-              <span className="text-xs font-medium text-gray-500">Individuals</span>
+              <div className="flex h-4 items-center">
+                <span className="text-xs font-medium text-gray-500">Individuals</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setIndividualDropdownOpen(prev => !prev)}
