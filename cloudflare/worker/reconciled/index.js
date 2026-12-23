@@ -703,7 +703,7 @@ async function refreshDelegationMisSnapshot(env, uid, targetWeek) {
         COUNT(*) AS planned,SUM(CASE WHEN ${done} THEN 1 ELSE 0 END) AS done,
         SUM(CASE WHEN ${done} AND NOT ${late} THEN 1 ELSE 0 END) AS onTime
        FROM tasks_current t LEFT JOIN users u ON u.uid=t.assigned_to
-       WHERE t.assigned_to=? AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') AND ${final}>=? AND ${final}<=?
+       WHERE t.assigned_to=? AND t.status NOT LIKE 'Shifted%' AND LOWER(COALESCE(t.category,'')) NOT IN ('daily','weekly','monthly') AND ${final}>=? AND ${final}<=?
        GROUP BY t.assigned_to`
     ).bind(uid, week.weekStart, week.weekEnd).first();
     const name = row?.name || (await env.DB.prepare("SELECT name FROM users WHERE uid=?").bind(uid).first())?.name || uid;
