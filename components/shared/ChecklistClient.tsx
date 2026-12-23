@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, Download, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { namesEqual, normalizePersonName } from '@/lib/utils/names';
 import { indiaDayOffset, indiaTodayKey } from '@/lib/utils/indiaDate';
+import { buildChecklistOccurrencesPdf } from '@/lib/utils/checklistTasklistPdf';
 
 type ChecklistCategory = 'Daily' | 'Weekly' | 'Monthly';
 
@@ -107,6 +108,7 @@ export default function ChecklistClient({
   const [batchDeleteRemark, setBatchDeleteRemark] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [activeRemarkRow, setActiveRemarkRow] = useState<string | null>(null);
   const [remark, setRemark] = useState('');
   const [openMenuRowId, setOpenMenuRowId] = useState<string | null>(null);
@@ -422,6 +424,87 @@ export default function ChecklistClient({
     }
   }
 
+  function buildPdfScopeLabel() {
+    const dateLabel = startDate && endDate && startDate !== endDate
+      ? `${formatDate(startDate)} - ${formatDate(endDate)}`
+      : formatDate(startDate || endDate || indiaTodayKey());
+    const whoLabel = mineOnly
+      ? 'My Tasks'
+      : selectedIndividuals.length > 0
+        ? selectedIndividuals.join(', ')
+        : 'All';
+    return `${category} - ${whoLabel} - ${dateLabel}`;
+  }
+
+  // Downloads every matching occurrence for the current filters, not just the
+  // page currently on screen - loops the server's cursor until it runs out.
+  async function handleDownloadPdf() {
+    setDownloadingPdf(true);
+    try {
+      const allRows: ChecklistRow[] = [];
+      let cursor = '';
+      let guard = 0;
+      while (guard++ < 50) {
+        const qs = new URLSearchParams({ category, limit: '300' });
+        if (cursor) qs.set('cursor', cursor);
+        if (startDate && endDate) {
+          if (startDate === endDate) {
+            qs.set('date', startDate);
+            qs.set('exactDate', 'true');
+            qs.set('startDate', startDate);
+            qs.set('endDate', endDate);
+          } else {
+            qs.set('startDate', startDate);
+            qs.set('endDate', endDate);
+          }
+        } else if (startDate) {
+          qs.set('date', startDate);
+          qs.set('exactDate', 'true');
+        }
+        if (mineOnly) qs.set('mine', 'true');
+        else addIndividualFilters(qs, selectedIndividuals);
+        if (department) qs.set('department', department);
+
+        const res = await fetch(`/api/checklist?${qs.toString()}`);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to load checklist for export');
+        const pageRows = Array.isArray(data.data) ? (data.data as ChecklistRow[]) : [];
+        allRows.push(...pageRows);
+        const nextCursor = String(data.meta?.nextCursor || '');
+        if (!nextCursor || pageRows.length === 0) break;
+        cursor = nextCursor;
+      }
+
+      const deduped = Array.from(new Map(allRows.map(row => [row.id, row])).values());
+      if (deduped.length === 0) {
+        toast.error('No checklist tasks found for the selected filters');
+        return;
+      }
+
+      const scopeLabel = buildPdfScopeLabel();
+      const pdfBytes = await buildChecklistOccurrencesPdf({
+        scopeLabel,
+        department: department || undefined,
+        rows: deduped,
+      });
+
+      const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeScope = scopeLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      a.href = url;
+      a.download = `checklist-${safeScope}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded PDF with ${deduped.length} checklist task${deduped.length === 1 ? '' : 's'}`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate PDF');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
 
   async function tick(row: ChecklistRow) {
     if (row.dead) return;
@@ -900,6 +983,16 @@ export default function ChecklistClient({
           >
             <RotateCcw size={14} className={cn(loading && 'animate-spin')} />
             <span className="hidden sm:inline">Refresh</span>
+          </button>
+          <button
+            type="button"
+            disabled={downloadingPdf}
+            onClick={() => void handleDownloadPdf()}
+            className="btn-secondary py-2 px-3 text-sm flex items-center gap-1 disabled:opacity-60"
+            title="Download a PDF of every matching task for the selected dates, not just the current page"
+          >
+            {downloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span className="hidden sm:inline">{downloadingPdf ? 'Preparing...' : 'Download PDF'}</span>
           </button>
         </div>
       </div>
