@@ -447,7 +447,8 @@ export async function getRecurringChecklistPage(params: {
   userFilters?: Array<{ uid: string; name: string }>;
   allForUsers?: boolean;
   limit?: number;
-}): Promise<{ items: RecurringChecklistItem[]; nextCursor: string | null; hasMore: boolean }> {
+  includeTotal?: boolean;
+}): Promise<{ items: RecurringChecklistItem[]; nextCursor: string | null; hasMore: boolean; total: number | null; totalPages: number | null }> {
   const query = new URLSearchParams({ category: params.category });
   if (!params.allForUsers) query.set('limit', String(params.limit ?? 50));
   if (params.date) query.set('date', params.date);
@@ -459,21 +460,22 @@ export async function getRecurringChecklistPage(params: {
   if (params.includeAllPeriods) query.set('includeAllPeriods', 'true');
   if (params.userFilters?.length) query.set('scopeUsers', JSON.stringify(params.userFilters));
   if (params.allForUsers && params.userFilters?.length) query.set('allForUsers', 'true');
+  if (params.includeTotal) query.set('includeTotal', 'true');
   if (!params.isAdmin || params.scopeUser) {
     if (params.uid) query.set('scopeUid', params.uid);
     if (params.userName) query.set('scopeName', params.userName);
     if (params.department) query.set('scopeDepartment', params.department);
   }
-  const response = await cfApi<{ items: RecurringChecklistItem[]; nextCursor: string | null; hasMore: boolean } | RecurringChecklistItem[]>(`/recurring/checklist?${query.toString()}`);
+  const response = await cfApi<{ items: RecurringChecklistItem[]; nextCursor: string | null; hasMore: boolean; total?: number | null; totalPages?: number | null } | RecurringChecklistItem[]>(`/recurring/checklist?${query.toString()}`);
   if (Array.isArray(response)) {
     // Older Workers return an array until the paged endpoint is deployed.
     const term = params.search?.toLowerCase();
     const items = term ? response.filter(row => [row.taskId, row.title, row.description, row.userName, row.department, row.periodKey, row.status, row.remark]
       .some(value => String(value || '').toLowerCase().includes(term))) : response;
-    return { items, nextCursor: null, hasMore: false };
+    return { items, nextCursor: null, hasMore: false, total: null, totalPages: null };
   }
   if (!response || !Array.isArray(response.items)) throw new Error('Invalid checklist response from Cloudflare Worker');
-  return response;
+  return { ...response, total: response.total ?? null, totalPages: response.totalPages ?? null };
 }
 
 export async function getRecurringPeriod(templateId: string, periodKey: string): Promise<RecurringChecklistItem> {

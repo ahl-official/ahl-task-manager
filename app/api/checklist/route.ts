@@ -51,6 +51,7 @@ export async function GET(req: NextRequest) {
   const mineParam = searchParams.get('mine') === 'true';
   const rawLimit = Number(searchParams.get('limit'));
   const limitParam = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(300, Math.floor(rawLimit)) : undefined;
+  const includeTotal = searchParams.get('includeTotal') === 'true';
   const today = indiaTodayKey();
 
   if (!hasCloudflareApi()) {
@@ -99,6 +100,7 @@ export async function GET(req: NextRequest) {
       limit: limitParam,
       userFilters: selectedUsers.length > 1 ? selectedUsers : undefined,
       allForUsers: selectedUsers.length > 1 && Boolean(dateParam || (startDateParam && endDateParam)),
+      includeTotal,
     });
 
     const targetUsersList = selectedUsers.map(user => user.name.toLowerCase().trim());
@@ -159,6 +161,8 @@ export async function GET(req: NextRequest) {
         source: 'cloudflare_d1',
         hasMore: page.hasMore,
         nextCursor: page.nextCursor,
+        total: page.total,
+        totalPages: page.totalPages,
       },
       data: rows,
     }, { headers: { 'Cache-Control': 'private, no-store' } });

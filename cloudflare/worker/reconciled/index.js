@@ -3385,9 +3385,23 @@ async function routeRecurring(req, env, url) {
       const legacyCursor=Boolean(cursor&&!cursorMatch);
       // New pages seek by the indexed date/id pair; old cursors retain their original ordering.
       const legacyOrder=legacyCursor;
+      const search=String(url.searchParams.get('search')||'').trim().slice(0,100).toLowerCase();
+      // Snapshot the filter (category/date/scope/search) before the cursor-seek predicate is
+      // added below - the cursor only marks a position, it is not part of "how many match".
+      // One COUNT(*) on this same filter is far cheaper than walking every page to find the
+      // total, and only runs when the client asks (once per filter change, not per page).
+      if(url.searchParams.get('includeTotal')==='true'){
+        const countClauses=[...clauses],countBinds=[...binds];
+        if(scope.length){countClauses.push('('+scope.map(([predicate])=>predicate).join(' OR ')+')');countBinds.push(...scope.flatMap(([,values])=>values));}
+        if(search.length>=2){
+          const pattern='%'+search.replace(/[\\%_]/g,'\\$&')+'%';
+          countClauses.push("(LOWER(template_id) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(assigned_to_name,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(department,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(period_key,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(status,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(remark,'')) LIKE ? ESCAPE '\\')");
+          countBinds.push(...Array(8).fill(pattern));
+        }
+        var totalCount=Number((await env.DB.prepare('SELECT COUNT(*) as total FROM recurring_period_rows WHERE '+countClauses.join(' AND ')).bind(...countBinds).first())?.total||0);
+      }
       if(cursorMatch){clauses.push('(due_date,id)>(?,?)');binds.push(cursorMatch[1],cursorMatch[2]);}
       else if(cursor){clauses.push('id>?');binds.push(cursorMatch?cursorMatch[2]:cursor);}
-      const search=String(url.searchParams.get('search')||'').trim().slice(0,100).toLowerCase();
       if(search.length>=2){
         const pattern='%'+search.replace(/[\\%_]/g,'\\$&')+'%';
         clauses.push("(LOWER(template_id) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(assigned_to_name,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(department,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(period_key,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(status,'')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(remark,'')) LIKE ? ESCAPE '\\')");
@@ -3425,7 +3439,8 @@ async function routeRecurring(req, env, url) {
       const found=result.results||[],hasMore=found.length>limit,selected=found.slice(0,limit);
       const items=selected.map(row=>({...periodRowFromDb(row),notes:row.description||'',frequency:row.category,canComplete:!['Completed','Verified'].includes(row.status),canManage:true,source:'period_row'}));
       const last=selected[selected.length-1];
-      return json({success:true,data:{items,hasMore,nextCursor:hasMore?(legacyOrder?last.id:`${last.due_date}|${last.id}`):null}});
+      const totalPages=typeof totalCount==='number'?Math.max(1,Math.ceil(totalCount/limit)):null;
+      return json({success:true,data:{items,hasMore,nextCursor:hasMore?(legacyOrder?last.id:`${last.due_date}|${last.id}`):null,total:typeof totalCount==='number'?totalCount:null,totalPages}});
     }
     if(scope.length){clauses.push('('+scope.map(([predicate])=>predicate).join(' OR ')+')');binds.push(...scope.flatMap(([,values])=>values));}
     const allForUsers=url.searchParams.get('allForUsers')==='true'&&scopeUsers.length>1;

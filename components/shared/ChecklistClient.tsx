@@ -68,6 +68,7 @@ type ChecklistCacheEntry = {
   currentUserName: string;
   currentUserId?: string;
   nextCursor: string | null;
+  totalPages?: number | null;
 };
 
 const moduleChecklistCache: Record<string, ChecklistCacheEntry> = {};
@@ -88,6 +89,7 @@ export default function ChecklistClient({
   const [pageNumber, setPageNumber] = useState(1);
   const [pageCursors, setPageCursors] = useState<string[]>(['']);
   const [hasMoreAfterCurrentPage, setHasMoreAfterCurrentPage] = useState(false);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
   const [jumpingToLast, setJumpingToLast] = useState(false);
   const [searching, setSearching] = useState(false);
   const [fetchingUserRows, setFetchingUserRows] = useState(false);
@@ -352,6 +354,7 @@ export default function ChecklistClient({
       setPageRows(entry.rows);
       setPageNumber(targetPage);
       setHasMoreAfterCurrentPage(Boolean(entry.nextCursor));
+      if (resetPages) setTotalPages(entry.totalPages ?? null);
       setPageCursors(previous => {
         const known = resetPages ? [''] : previous;
         if (entry.nextCursor && known[targetPage] === entry.nextCursor) return known;
@@ -378,6 +381,7 @@ export default function ChecklistClient({
     try {
       const qs = new URLSearchParams({ category: nextCategory });
       if (cursor) qs.set('cursor', cursor);
+      if (resetPages) qs.set('includeTotal', 'true');
       if (nextStartDate && nextEndDate) {
         if (nextStartDate === nextEndDate) {
           qs.set('date', nextStartDate);
@@ -415,6 +419,9 @@ export default function ChecklistClient({
         currentUserName: userNameVal,
         currentUserId: userIdVal,
         nextCursor: data.meta?.nextCursor || null,
+        // Only the reset (page 1) load asks the server for a total - other pages don't need
+        // it since showPage() only applies totalPages to state on a reset load anyway.
+        totalPages: typeof data.meta?.totalPages === 'number' ? data.meta.totalPages : null,
       };
       showPage(categoryCache.current[cacheKey]);
       setElevated(elevatedVal);
@@ -436,10 +443,11 @@ export default function ChecklistClient({
     void loadRows(category, startDate, endDate, false, selectedIndividuals, mineOnly, department, targetPage, cursor, false);
   }
 
-  // Walks the server's cursor forward from the furthest known page until it reports no
-  // more pages, then lands on that final page - cursor-based pagination has no "total
-  // pages" to jump to directly, so this discovers it. Capped so an enormous filtered
-  // result set can't hang the UI.
+  // Walks the server's cursor forward from the furthest known page to the last one. The
+  // total page count (from one cheap COUNT(*) done on the first load of this filter) tells
+  // us exactly how many steps that is, so this never has to guess or scan past the end -
+  // it still has to fetch each page in between since cursor pagination only moves forward
+  // one step at a time, but it stops exactly at the real last page instead of an arbitrary cap.
   async function goToLastPage() {
     if (loading || jumpingToLast) return;
     if (pageNumber === pageCursors.length && !hasMoreAfterCurrentPage) return; // already at the end
@@ -449,7 +457,9 @@ export default function ChecklistClient({
       let cursor = knownCursors[knownCursors.length - 1] ?? '';
       let guard = 0;
       let capped = false;
-      while (guard++ < 500) {
+      const stepsNeeded = totalPages !== null ? Math.max(0, totalPages - knownCursors.length) : 500;
+      const maxSteps = Math.min(500, stepsNeeded || 500);
+      while (guard++ < maxSteps) {
         const qs = new URLSearchParams({ category });
         if (cursor) qs.set('cursor', cursor);
         if (startDate && endDate) {
@@ -1313,9 +1323,14 @@ export default function ChecklistClient({
         {!loading && visibleRows.length > 0 && (
           <div>
             {(pageCursors.length > 1 || hasMoreAfterCurrentPage) && !search.trim() && (() => {
+              // Cursor pagination only has cursors for pages visited so far, so buttons can
+              // only jump directly to those. totalPages comes from one cheap COUNT(*) done on
+              // this filter's first load, and is used just for the accurate "Page X of Y" label
+              // and to know exactly when Next/Last have reached the real end.
               const total = pageCursors.length;
+              const displayTotal = totalPages ?? total;
               const navDisabled = loading || isCompleting || isDeleting || Boolean(ticking) || jumpingToLast;
-              const atLastKnownPage = pageNumber === total && !hasMoreAfterCurrentPage;
+              const atLastKnownPage = totalPages !== null ? pageNumber === totalPages : (pageNumber === total && !hasMoreAfterCurrentPage);
               const pageWindow: (number | 'ellipsis')[] = (() => {
                 if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
                 const keep = Array.from(new Set<number>([1, total, pageNumber, pageNumber - 1, pageNumber + 1]));
@@ -1355,7 +1370,7 @@ export default function ChecklistClient({
                     </button>
                   ))}
                   <button type="button" aria-label="Next page" title="Next page"
-                    disabled={navDisabled || (pageNumber === total && !hasMoreAfterCurrentPage)}
+                    disabled={navDisabled || atLastKnownPage}
                     onClick={() => goToPage(pageNumber + 1)}
                     className="btn-secondary min-w-9 py-2 px-2 disabled:opacity-40">
                     <ChevronRight size={15} />
@@ -1367,7 +1382,7 @@ export default function ChecklistClient({
                     {jumpingToLast ? <Loader2 size={15} className="animate-spin" /> : <ChevronsRight size={15} />}
                   </button>
                   <span className="ml-2 text-xs text-gray-500">
-                    Page {pageNumber} of {total}{hasMoreAfterCurrentPage && pageNumber === total ? '+' : ''}
+                    Page {pageNumber} of {displayTotal}{totalPages === null && hasMoreAfterCurrentPage && pageNumber === total ? '+' : ''}
                   </span>
                 </nav>
               );
