@@ -3551,7 +3551,7 @@ async function routeRecurring(req, env, url) {
     const isBufferedOnTime=daysDiff>=0&&daysDiff<=1;
     const completedAt=action==='remark'?row.completed_at:completed?(row.completed_at||now):null;
     const onTime=completed?(row.completed_at?row.is_on_time:(data.isAdmin===true||isBufferedOnTime?1:0)):row.is_on_time;
-    const remark=data.remark===undefined?row.remark:String(data.remark).trim(),remarkBy=data.remarkBy?String(data.remarkBy):row.remark_by;
+    const remark=data.remark===undefined?row.remark:String(data.remark).trim(),remarkBy=data.remarkBy===undefined?row.remark_by:String(data.remarkBy);
     // Period rows own checklist state; ordinary status changes leave the indexed
     // is_deleted column untouched and do not duplicate data in recurring_completions.
     const changeDeletion=dead||action==='revive';

@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   try {
-    const { taskId, category, periodKey, action = 'complete', remark = '' } = await req.json();
+    const { taskId, category, periodKey, action = 'complete', remark } = await req.json();
     if (typeof taskId !== 'string' || typeof periodKey !== 'string' || !CATEGORIES.includes(category) ||
         !['complete', 'uncomplete', 'skip_day', 'dead', 'remark', 'verify', 'revive'].includes(action)) {
       return NextResponse.json({ success: false, error: 'Invalid checklist task, period or action' }, { status: 400 });
@@ -201,7 +201,9 @@ export async function POST(req: NextRequest) {
       title: row.title, description: row.description, department: row.department,
       uid: row.userId, userName: row.userName, category: row.category,
       action: resolvedAction, isAdmin: session.role === 'admin',
-      remark: String(remark).trim(), remarkBy: session.name,
+      // Only an explicit "remark" action may touch remark/remarkBy - every other action
+      // (complete, uncomplete, dead, revive, verify) must leave the existing remark alone.
+      ...(action === 'remark' ? { remark: String(remark ?? '').trim(), remarkBy: session.name } : {}),
     });
     return NextResponse.json({ success: true, data: result });
   } catch (error: any) {
