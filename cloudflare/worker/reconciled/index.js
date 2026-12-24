@@ -2246,6 +2246,7 @@ async function ensurePeriodRowsTable(env) {
       is_on_time INTEGER DEFAULT 1,
       remark TEXT,
       remark_by TEXT,
+      remark_at TEXT,
       is_deleted INTEGER NOT NULL DEFAULT 0,
       deleted_at TEXT,
       created_at TEXT,
@@ -2253,6 +2254,7 @@ async function ensurePeriodRowsTable(env) {
       UNIQUE(template_id, period_key)
     )
   `).run();
+  await env.DB.prepare("ALTER TABLE recurring_period_rows ADD COLUMN remark_at TEXT").run().catch(() => null);
   await env.DB.prepare(
     "CREATE INDEX IF NOT EXISTS idx_period_rows_month ON recurring_period_rows(month_key, category, is_deleted)"
   ).run().catch(() => null);
@@ -2314,6 +2316,7 @@ function periodRowFromDb(row) {
     deadAt: row.deleted_at || null,
     remark: row.remark || "",
     remarkBy: row.remark_by || "",
+    remarkAt: row.remark_at || null,
     isDeleted: deleted,
     label: `${row.category || "Recurring"} Task`
   };
@@ -3552,18 +3555,19 @@ async function routeRecurring(req, env, url) {
     const completedAt=action==='remark'?row.completed_at:completed?(row.completed_at||now):null;
     const onTime=completed?(row.completed_at?row.is_on_time:(data.isAdmin===true||isBufferedOnTime?1:0)):row.is_on_time;
     const remark=data.remark===undefined?row.remark:String(data.remark).trim(),remarkBy=data.remarkBy===undefined?row.remark_by:String(data.remarkBy);
+    const remarkAt=data.remark===undefined?row.remark_at:now;
     // Period rows own checklist state; ordinary status changes leave the indexed
     // is_deleted column untouched and do not duplicate data in recurring_completions.
     const changeDeletion=dead||action==='revive';
     const sql=changeDeletion
-      ? 'UPDATE recurring_period_rows SET status=?,completed_at=?,is_on_time=?,is_deleted=?,deleted_at=?,remark=?,remark_by=?,updated_at=? WHERE template_id=? AND period_key=?'
-      : 'UPDATE recurring_period_rows SET status=?,completed_at=?,is_on_time=?,remark=?,remark_by=?,updated_at=? WHERE template_id=? AND period_key=?';
+      ? 'UPDATE recurring_period_rows SET status=?,completed_at=?,is_on_time=?,is_deleted=?,deleted_at=?,remark=?,remark_by=?,remark_at=?,updated_at=? WHERE template_id=? AND period_key=?'
+      : 'UPDATE recurring_period_rows SET status=?,completed_at=?,is_on_time=?,remark=?,remark_by=?,remark_at=?,updated_at=? WHERE template_id=? AND period_key=?';
     const values=changeDeletion
-      ? [status,completedAt,onTime??1,0,dead?now:null,remark,remarkBy,now,templateId,periodKey]
-      : [status,completedAt,onTime??1,remark,remarkBy,now,templateId,periodKey];
+      ? [status,completedAt,onTime??1,0,dead?now:null,remark,remarkBy,remarkAt,now,templateId,periodKey]
+      : [status,completedAt,onTime??1,remark,remarkBy,remarkAt,now,templateId,periodKey];
     await env.DB.prepare(sql).bind(...values).run();
     if (status !== row.status || (completed && Number(onTime) !== Number(row.is_on_time))) await refreshChecklistMisSnapshot(env, row);
-    return json({success:true,data:{templateId,periodKey,status,completed,completedAt,isOnTime:Number(onTime)===1,remark,remarkBy,dead,deadAt:dead?now:null,uncompleted:action==='uncomplete'}});
+    return json({success:true,data:{templateId,periodKey,status,completed,completedAt,isOnTime:Number(onTime)===1,remark,remarkBy,remarkAt,dead,deadAt:dead?now:null,uncompleted:action==='uncomplete'}});
   }
   if (path === "/recurring/mis-counts" && req.method === 'GET') {
     const weekStart=url.searchParams.get('weekStart'),weekEnd=url.searchParams.get('weekEnd');

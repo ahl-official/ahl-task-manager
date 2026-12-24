@@ -6,7 +6,7 @@ import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, Download, MessageSqu
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { namesEqual, normalizePersonName } from '@/lib/utils/names';
-import { indiaDayOffset, indiaTodayKey } from '@/lib/utils/indiaDate';
+import { formatIndiaDateTime, indiaDayOffset, indiaTodayKey } from '@/lib/utils/indiaDate';
 import { buildChecklistOccurrencesPdf } from '@/lib/utils/checklistTasklistPdf';
 
 type ChecklistCategory = 'Daily' | 'Weekly' | 'Monthly';
@@ -33,6 +33,7 @@ interface ChecklistRow {
   deadAt: string | null;
   remark: string;
   remarkBy: string;
+  remarkAt?: string | null;
   label: string;
   canComplete: boolean;
   canUncomplete?: boolean;
@@ -689,6 +690,7 @@ export default function ChecklistClient({
         ...item,
         remark: data.data.remark,
         remarkBy: data.data.remarkBy,
+        remarkAt: data.data.remarkAt,
         status: item.completed ? ('Completed' as const) : ('Pending' as const),
       } : item);
       setRows(updated);
@@ -1379,11 +1381,14 @@ export default function ChecklistClient({
                       <span>Period: {row.periodKey}</span>
                       <span>Due: {formatDate(row.dueDate)}</span>
                       <span>{row.userName}{row.department ? ` · ${row.department}` : ''}</span>
+                      {(row.completed || row.status === 'Verified') && row.completedAt && (
+                        <span>Done: {formatIndiaDateTime(row.completedAt)}</span>
+                      )}
                     </div>
                     {row.remark && (
                       <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2">
                         <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">
-                          Remarks {row.remarkBy ? `• ${row.remarkBy}` : ''}
+                          Remarks {row.remarkBy ? `• ${row.remarkBy}` : ''}{row.remarkAt ? ` • ${formatIndiaDateTime(row.remarkAt)}` : ''}
                         </p>
                         <p className="whitespace-pre-line text-xs text-gray-700">{row.remark}</p>
                       </div>

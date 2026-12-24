@@ -65,6 +65,7 @@ export interface RecurringChecklistItem {
   deadAt: string | null;
   remark: string;
   remarkBy: string;
+  remarkAt: string | null;
   label: string;
   canComplete: boolean;
   canManage: boolean;
@@ -375,6 +376,7 @@ export async function getRecurringChecklist(params: {
       deadAt: isDead ? comp?.completedAt || null : null,
       remark: comp?.remark || '',
       remarkBy: comp?.remarkBy || '',
+      remarkAt: null,
       label: `${t.category} Task`,
       canComplete: true,
       canManage: true,
@@ -417,6 +419,7 @@ export async function getRecurringChecklist(params: {
         deadAt: comp.status === 'Dead' ? comp.completedAt : null,
         remark: comp.remark || '',
         remarkBy: comp.remarkBy || '',
+        remarkAt: null,
         label: `${comp.category || 'Recurring'} Task`,
         canComplete: false,
         canManage: true,
