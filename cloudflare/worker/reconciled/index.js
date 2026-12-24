@@ -251,7 +251,7 @@ async function sha256(value) {
 __name(sha256, "sha256");
 function corsHeaders(env) {
   return {
-    "access-control-allow-origin": env.APP_ORIGIN || "*",
+    "access-control-allow-origin": env.APP_ORIGIN || "https://ahl-task-manager.vercel.app",
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization"
   };
@@ -1294,6 +1294,14 @@ async function routeTasks(req, env, url) {
       const id = decodeURIComponent(url.pathname.slice("/tasks/".length));
       const data = await body(req);
       const existing = await env.DB.prepare("SELECT * FROM tasks_current WHERE task_id = ?").bind(id).first();
+      if (!existing) return json({ success: false, error: "Task not found" }, { status: 404 });
+      // Optimistic concurrency: a caller that read the task first (e.g. the WhatsApp
+      // command handlers) can pass the status it saw, so a second writer that already
+      // changed the row (a retried webhook delivery, or a concurrent portal edit) is
+      // rejected instead of silently double-applying (double score increments, duplicate messages).
+      if (data.expectedStatus !== void 0 && String(existing.status) !== String(data.expectedStatus)) {
+        return json({ success: false, error: "Task status changed since it was read", currentStatus: existing.status }, { status: 409 });
+      }
       const recurring = ["daily", "weekly", "monthly"].includes(String(existing?.category || "").toLowerCase());
       const closing = ["completed", "verified"].includes(String(data.status || "").toLowerCase());
       if (recurring && closing) {

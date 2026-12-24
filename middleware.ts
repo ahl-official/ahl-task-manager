@@ -1,6 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/session', '/api/webhook'];
+const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/session', '/api/auth/verify-otp', '/api/webhook'];
+
+// Routes that authenticate with a shared secret (CRON_SECRET / admin session checked
+// inside the route itself, via isCronOrAdmin) rather than the session cookie — Vercel's
+// own cron invocation carries no cookie, so these must bypass the default-deny check below.
+const SECRET_OR_ADMIN_API_PATHS = [
+  '/api/cron/',
+  '/api/mis/cron',
+  '/api/reminders/daily-pdf',
+  '/api/reminders/daily-priority',
+  '/api/reminders/high-priority',
+  '/api/reminders/checklist',
+];
+const SECRET_OR_ADMIN_API_EXACT = ['/api/reminders'];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -15,10 +28,25 @@ export function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  if (
+    SECRET_OR_ADMIN_API_PATHS.some(p => pathname.startsWith(p)) ||
+    SECRET_OR_ADMIN_API_EXACT.includes(pathname)
+  ) {
+    return NextResponse.next();
+  }
+
   // Check session cookie
   const session = req.cookies.get('ahl_session');
-  if (!session && (pathname.startsWith('/admin') || pathname.startsWith('/portal'))) {
-    return NextResponse.redirect(new URL('/login', req.url));
+  if (!session) {
+    if (pathname.startsWith('/admin') || pathname.startsWith('/portal')) {
+      return NextResponse.redirect(new URL('/login', req.url));
+    }
+    // Default-deny: any other API route is assumed to need a logged-in session unless
+    // explicitly listed above. A route that forgets its own getSession() check still
+    // fails safe here instead of being open to the internet.
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
   }
 
   return NextResponse.next();

@@ -3,7 +3,10 @@ import { cookies } from 'next/headers';
 import type { SessionUser, UserRole } from '@/types';
 
 const SESSION_COOKIE = 'ahl_session';
-const SESSION_EXPIRY = 60 * 60 * 24 * 30 * 1000; // 30 days in ms
+// Sessions are stateless (no server-side revocation list), so a demoted/deactivated
+// user's cookie keeps working until it expires. 14 days bounds that exposure while
+// still avoiding frequent re-logins for a WhatsApp-OTP-based login flow.
+const SESSION_EXPIRY = 60 * 60 * 24 * 14 * 1000; // 14 days in ms
 const encoder = new TextEncoder();
 
 function base64url(input: ArrayBuffer | string): string {

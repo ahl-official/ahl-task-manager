@@ -13,6 +13,7 @@ import { handleIdeaGroupMessage } from '@/lib/ideas/webhook';
 import { Timestamp } from 'firebase-admin/firestore';
 import { formatDate } from '@/lib/utils';
 import { isWebhookAuthorized } from '@/lib/utils/webhookAuth';
+import { CloudflareApiError } from '@/lib/cloudflare/api';
 
 export async function POST(req: NextRequest) {
   const secret = process.env.WAHA_WEBHOOK_SECRET;
@@ -209,7 +210,17 @@ async function handleDone(from: string, uid: string, name: string, taskId: strin
   }
 
   const now = Timestamp.now();
-  await adminUpdateTaskStatus(taskId, 'Completed', { completedAt: now });
+  try {
+    await adminUpdateTaskStatus(taskId, 'Completed', { completedAt: now }, { expectedStatus: task.status });
+  } catch (err) {
+    // Someone else (a retried webhook delivery, or the portal) already changed this
+    // task's status in the moment between our read and write - do not double-process.
+    if (err instanceof CloudflareApiError && err.status === 409) {
+      await sendWhatsApp(from, `ℹ️ *${taskId}* was already updated.`);
+      return;
+    }
+    throw err;
+  }
 
   const scoreFields: Parameters<typeof adminIncrementScores>[1] = ['tasksCompleted'];
   const endDate = task.delayedDate ?? task.endDate;
@@ -237,7 +248,15 @@ async function handleVerify(from: string, uid: string, name: string, taskId: str
     await sendWhatsApp(from, `ℹ️ Task ${taskId} is not yet completed (status: ${task.status}).`); return;
   }
 
-  await adminUpdateTaskStatus(taskId, 'Verified', { verifiedAt: Timestamp.now() });
+  try {
+    await adminUpdateTaskStatus(taskId, 'Verified', { verifiedAt: Timestamp.now() }, { expectedStatus: task.status });
+  } catch (err) {
+    if (err instanceof CloudflareApiError && err.status === 409) {
+      await sendWhatsApp(from, `ℹ️ *${taskId}* was already updated.`);
+      return;
+    }
+    throw err;
+  }
   await sendWhatsApp(from, `✅ Task *${taskId}* verified successfully.`);
   await adminLog('TASK_VERIFIED', `${taskId} verified via WA by ${name}`, { taskId, uid });
 }

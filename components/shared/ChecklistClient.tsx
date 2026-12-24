@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRightLeft, CheckCircle2, ChevronDown, Circle, Download, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Circle, Download, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate } from '@/lib/utils';
 import { namesEqual, normalizePersonName } from '@/lib/utils/names';
@@ -87,6 +87,8 @@ export default function ChecklistClient({
   const [loading, setLoading] = useState(true);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageCursors, setPageCursors] = useState<string[]>(['']);
+  const [hasMoreAfterCurrentPage, setHasMoreAfterCurrentPage] = useState(false);
+  const [jumpingToLast, setJumpingToLast] = useState(false);
   const [searching, setSearching] = useState(false);
   const [fetchingUserRows, setFetchingUserRows] = useState(false);
   const [ticking, setTicking] = useState<string | null>(null);
@@ -349,6 +351,7 @@ export default function ChecklistClient({
       setRows(entry.rows);
       setPageRows(entry.rows);
       setPageNumber(targetPage);
+      setHasMoreAfterCurrentPage(Boolean(entry.nextCursor));
       setPageCursors(previous => {
         const known = resetPages ? [''] : previous;
         if (entry.nextCursor && known[targetPage] === entry.nextCursor) return known;
@@ -422,6 +425,67 @@ export default function ChecklistClient({
       if (requestKey.current === cacheKey) toast.error(err.message ?? 'Failed to load checklist');
     } finally {
       if (requestKey.current === cacheKey) setLoading(false);
+    }
+  }
+
+  // Jump straight to an already-known page (its cursor was revealed by an earlier load).
+  function goToPage(targetPage: number) {
+    if (targetPage === pageNumber || loading || jumpingToLast) return;
+    const cursor = pageCursors[targetPage - 1];
+    if (cursor === undefined) return;
+    void loadRows(category, startDate, endDate, false, selectedIndividuals, mineOnly, department, targetPage, cursor, false);
+  }
+
+  // Walks the server's cursor forward from the furthest known page until it reports no
+  // more pages, then lands on that final page - cursor-based pagination has no "total
+  // pages" to jump to directly, so this discovers it. Capped so an enormous filtered
+  // result set can't hang the UI.
+  async function goToLastPage() {
+    if (loading || jumpingToLast) return;
+    if (pageNumber === pageCursors.length && !hasMoreAfterCurrentPage) return; // already at the end
+    setJumpingToLast(true);
+    try {
+      const knownCursors = pageCursors.slice();
+      let cursor = knownCursors[knownCursors.length - 1] ?? '';
+      let guard = 0;
+      let capped = false;
+      while (guard++ < 500) {
+        const qs = new URLSearchParams({ category });
+        if (cursor) qs.set('cursor', cursor);
+        if (startDate && endDate) {
+          if (startDate === endDate) {
+            qs.set('date', startDate);
+            qs.set('exactDate', 'true');
+            qs.set('startDate', startDate);
+            qs.set('endDate', endDate);
+          } else {
+            qs.set('startDate', startDate);
+            qs.set('endDate', endDate);
+          }
+        } else if (startDate) {
+          qs.set('date', startDate);
+          qs.set('exactDate', 'true');
+        }
+        if (mineOnly) qs.set('mine', 'true');
+        else addIndividualFilters(qs, selectedIndividuals);
+        if (department) qs.set('department', department);
+
+        const res = await fetch(`/api/checklist?${qs.toString()}`);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to load checklist');
+        const nextCursor = String(data.meta?.nextCursor || '');
+        if (!nextCursor) break;
+        knownCursors.push(nextCursor);
+        cursor = nextCursor;
+        if (guard >= 500) capped = true;
+      }
+      setPageCursors(knownCursors);
+      await loadRows(category, startDate, endDate, false, selectedIndividuals, mineOnly, department, knownCursors.length, knownCursors[knownCursors.length - 1], false);
+      if (capped) toast.error('There are more pages than could be scanned - showing the furthest one found');
+    } catch (err: any) {
+      toast.error(err.message ?? 'Failed to jump to the last page');
+    } finally {
+      setJumpingToLast(false);
     }
   }
 
@@ -1248,19 +1312,66 @@ export default function ChecklistClient({
 
         {!loading && visibleRows.length > 0 && (
           <div>
-            {pageCursors.length > 1 && !search.trim() && (
-              <nav aria-label="Checklist pages" className="flex flex-wrap justify-center gap-2 border-b border-gray-100 px-4 py-3">
-                {pageCursors.map((cursor, index) => (
-                  <button key={index} type="button" aria-label={`Page ${index + 1}`}
-                    aria-current={pageNumber === index + 1 ? 'page' : undefined}
-                    disabled={loading || isCompleting || isDeleting || Boolean(ticking) || pageNumber === index + 1}
-                    onClick={() => void loadRows(category, startDate, endDate, false, selectedIndividuals, mineOnly, department, index + 1, cursor, false)}
-                    className={cn('btn-secondary min-w-9 py-2', pageNumber === index + 1 && 'border-brand-600 font-bold text-brand-700')}>
-                    {index + 1}
+            {(pageCursors.length > 1 || hasMoreAfterCurrentPage) && !search.trim() && (() => {
+              const total = pageCursors.length;
+              const navDisabled = loading || isCompleting || isDeleting || Boolean(ticking) || jumpingToLast;
+              const atLastKnownPage = pageNumber === total && !hasMoreAfterCurrentPage;
+              const pageWindow: (number | 'ellipsis')[] = (() => {
+                if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+                const keep = Array.from(new Set<number>([1, total, pageNumber, pageNumber - 1, pageNumber + 1]));
+                const sorted = keep.filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+                const out: (number | 'ellipsis')[] = [];
+                let prev = 0;
+                for (const p of sorted) {
+                  if (prev && p - prev > 1) out.push('ellipsis');
+                  out.push(p);
+                  prev = p;
+                }
+                return out;
+              })();
+              return (
+                <nav aria-label="Checklist pages" className="flex flex-wrap items-center justify-center gap-2 border-b border-gray-100 px-4 py-3">
+                  <button type="button" aria-label="First page" title="First page"
+                    disabled={navDisabled || pageNumber === 1}
+                    onClick={() => goToPage(1)}
+                    className="btn-secondary min-w-9 py-2 px-2 disabled:opacity-40">
+                    <ChevronsLeft size={15} />
                   </button>
-                ))}
-              </nav>
-            )}
+                  <button type="button" aria-label="Previous page" title="Previous page"
+                    disabled={navDisabled || pageNumber === 1}
+                    onClick={() => goToPage(pageNumber - 1)}
+                    className="btn-secondary min-w-9 py-2 px-2 disabled:opacity-40">
+                    <ChevronLeft size={15} />
+                  </button>
+                  {pageWindow.map((entry, i) => entry === 'ellipsis' ? (
+                    <span key={`e-${i}`} className="px-1 text-xs text-gray-400">…</span>
+                  ) : (
+                    <button key={entry} type="button" aria-label={`Page ${entry}`}
+                      aria-current={pageNumber === entry ? 'page' : undefined}
+                      disabled={navDisabled || pageNumber === entry}
+                      onClick={() => goToPage(entry)}
+                      className={cn('btn-secondary min-w-9 py-2', pageNumber === entry && 'border-brand-600 font-bold text-brand-700')}>
+                      {entry}
+                    </button>
+                  ))}
+                  <button type="button" aria-label="Next page" title="Next page"
+                    disabled={navDisabled || (pageNumber === total && !hasMoreAfterCurrentPage)}
+                    onClick={() => goToPage(pageNumber + 1)}
+                    className="btn-secondary min-w-9 py-2 px-2 disabled:opacity-40">
+                    <ChevronRight size={15} />
+                  </button>
+                  <button type="button" aria-label="Last page" title="Last page"
+                    disabled={navDisabled || atLastKnownPage}
+                    onClick={() => void goToLastPage()}
+                    className="btn-secondary min-w-9 py-2 px-2 disabled:opacity-40">
+                    {jumpingToLast ? <Loader2 size={15} className="animate-spin" /> : <ChevronsRight size={15} />}
+                  </button>
+                  <span className="ml-2 text-xs text-gray-500">
+                    Page {pageNumber} of {total}{hasMoreAfterCurrentPage && pageNumber === total ? '+' : ''}
+                  </span>
+                </nav>
+              );
+            })()}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50/90 px-5 py-2.5 text-xs text-gray-600">
                 <label className="flex items-center gap-2 font-medium cursor-pointer select-none">
                   <input

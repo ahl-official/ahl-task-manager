@@ -409,11 +409,15 @@ export async function adminUpdateTaskStatus(
   taskId: string,
   status: TaskStatus,
   extra?: Partial<Task>,
+  options?: { expectedStatus?: TaskStatus },
 ): Promise<Task | null> {
   if (hasCloudflareApi()) {
     const updated = cfTask(await cfApi(`/tasks/${encodeURIComponent(taskId)}`, {
       method: 'PATCH',
-      body: JSON.stringify(cfTimestampFields({ status, ...(extra ?? {}) })),
+      body: JSON.stringify(cfTimestampFields({
+        status, ...(extra ?? {}),
+        ...(options?.expectedStatus !== undefined ? { expectedStatus: options.expectedStatus } : {}),
+      })),
     }));
     updateTaskInReadCache(taskId, { status, ...extra, ...(updated || {}) });
     clearFirestoreReadCache('scores:');
