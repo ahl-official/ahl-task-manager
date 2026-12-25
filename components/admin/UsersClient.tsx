@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { cn, formatDate } from '@/lib/utils';
 import { roleLabel, TEAM_ROLES } from '@/lib/utils/hierarchy';
+import { useConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { toast } from 'sonner';
 
 function normalizeRole(role: string) {
@@ -59,6 +60,7 @@ export default function UsersClient({
   users: any[];
   departments: { id: string; name: string }[];
 }) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [activeTab, setActiveTab] = useState<'users' | 'departments' | 'notifications'>('users');
   const [users, setUsers] = useState(initial);
   const [search, setSearch] = useState('');
@@ -351,7 +353,12 @@ export default function UsersClient({
   }
 
   async function deleteUser(user: any) {
-    if (!confirm(`Permanently delete ${user.name}? Any pending tasks assigned to this user will be marked Dead, and completed tasks will remain in history.`)) return;
+    if (!(await confirm({
+      title: 'Delete user',
+      message: `Permanently delete ${user.name}? Any pending tasks assigned to this user will be marked Dead, and completed tasks will remain in history.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    }))) return;
 
     setLoading(`delete-${user.uid}`);
     try {
@@ -403,6 +410,7 @@ export default function UsersClient({
 
   return (
     <div className="space-y-5">
+      {confirmDialog}
       {/* Navigation Tabs */}
       <div className="flex items-center gap-1.5 border-b border-gray-200 bg-white p-1 rounded-xl shadow-xs overflow-x-auto">
         <button

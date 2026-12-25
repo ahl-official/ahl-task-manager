@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { cn, formatDate, PRIORITY_DOT, STATUS_COLORS } from '@/lib/utils';
 import type { RecurringTemplate } from '@/lib/cloudflare/recurring';
 import type { TaskSerialized } from '@/types';
@@ -142,6 +143,7 @@ export default function ChecklistTasklistClient({
 }: {
   users: TasklistUserOption[];
 }) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const sortedUsers = useMemo(
     () =>
       users
@@ -648,10 +650,13 @@ export default function ChecklistTasklistClient({
   async function handleDeleteSelected() {
     if (selectedIds.size === 0 || deletingSelected) return;
     const templateIds = Array.from(selectedIds);
-    const confirmed = window.confirm(
-      `Delete ${templateIds.length} recurring task${templateIds.length === 1 ? '' : 's'}? ` +
-      'Every pending (not yet done) occurrence will be removed and the task will stop recurring. Completed history is kept.'
-    );
+    const confirmed = await confirm({
+      title: 'Delete recurring tasks',
+      message: `Delete ${templateIds.length} recurring task${templateIds.length === 1 ? '' : 's'}? ` +
+        'Every pending (not yet done) occurrence will be removed and the task will stop recurring. Completed history is kept.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
     if (!confirmed) return;
     setDeletingSelected(true);
     try {
@@ -723,6 +728,7 @@ export default function ChecklistTasklistClient({
 
   return (
     <div className="space-y-6">
+      {confirmDialog}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>

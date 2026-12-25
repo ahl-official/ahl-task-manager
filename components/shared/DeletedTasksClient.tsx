@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { createTabCache } from '@/lib/utils/tabCache';
+import { useConfirmDialog } from '@/components/shared/ConfirmDialog';
 
 type DeletedRow = {
   id: string;
@@ -26,6 +27,7 @@ const labels: Record<DeletedRow['kind'], string> = {
 const deletedPages = createTabCache<{ items: DeletedRow[]; hasMore: boolean; nextCursor: string | null }>(15_000);
 
 export default function DeletedTasksClient({ viewerUid }: { viewerUid: string }) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [kind, setKind] = useState<'all' | 'one-time' | 'recurring'>('all');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -98,7 +100,7 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
   }
 
   async function restore(row: DeletedRow) {
-    if (!window.confirm(`Restore ${labels[row.kind].toLowerCase()} ${row.id}?`)) return;
+    if (!(await confirm(`Restore ${labels[row.kind].toLowerCase()} ${row.id}?`))) return;
     setBusyId(row.id);
     try {
       await restoreOne(row);
@@ -139,7 +141,7 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
   async function bulkRestore() {
     const targets = rows.filter(row => selectedKeys.has(rowKey(row)));
     if (targets.length === 0) return;
-    if (!window.confirm(`Restore ${targets.length} selected task(s)?`)) return;
+    if (!(await confirm(`Restore ${targets.length} selected task(s)?`))) return;
     setBulkRestoring(true);
     let succeeded = 0;
     let failed = 0;
@@ -171,6 +173,7 @@ export default function DeletedTasksClient({ viewerUid }: { viewerUid: string })
   }
 
   return <div className="p-4 sm:p-6 space-y-5">
+    {confirmDialog}
     <div>
       <h1 className="text-xl font-semibold text-gray-900">Deleted Tasks</h1>
       <p className="mt-1 text-sm text-gray-500">Restore a one-time task, one checklist day, or a whole recurring task.</p>

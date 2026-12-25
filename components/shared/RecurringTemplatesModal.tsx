@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit2, X, Clock, Calendar, Check, AlertTriangle, User, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { useConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { RecurringTemplate, RecurringTemplateInput } from '@/lib/cloudflare/recurring';
 
 interface UserOption {
@@ -32,6 +33,7 @@ export default function RecurringTemplatesModal({
   onClose: () => void;
   onTemplatesChanged?: () => void;
 }) {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [tab, setTab] = useState<'list' | 'create' | 'edit'>('list');
   const [templates, setTemplates] = useState<RecurringTemplate[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
@@ -178,7 +180,12 @@ export default function RecurringTemplatesModal({
 
 
   async function handleDelete(id: string) {
-    if (!window.confirm('Delete this recurring task? You can restore it from Deleted Tasks.')) {
+    if (!(await confirm({
+      title: 'Delete recurring task',
+      message: 'Delete this recurring task? You can restore it from Deleted Tasks.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    }))) {
       return;
     }
 
@@ -209,6 +216,7 @@ export default function RecurringTemplatesModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      {confirmDialog}
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
