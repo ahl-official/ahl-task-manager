@@ -18,7 +18,14 @@ export function getDueBadge(endDate: string | null | undefined, status?: string)
   label: string;
   color: string;
 } {
-  if (!endDate) return { label: 'Date pending', color: 'bg-gray-100 text-gray-600' };
+  if (!endDate) {
+    // "Date pending" implies a date is still expected; a task that is done or dead has
+    // nothing left to wait on, so it gets a plain "No due date" instead.
+    const isTerminal = status === 'Completed' || status === 'Verified' || status === 'Dead';
+    return isTerminal
+      ? { label: 'No due date', color: STATUS_COLORS[status] || 'bg-gray-100 text-gray-600' }
+      : { label: 'Date pending', color: 'bg-gray-100 text-gray-600' };
+  }
   if (status === 'Completed' || status === 'Verified') {
     return { label: formatDate(endDate), color: STATUS_COLORS[status] || 'bg-gray-100 text-gray-600' };
   }
