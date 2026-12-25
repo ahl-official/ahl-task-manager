@@ -1,5 +1,5 @@
 import { adminGetAllUsers } from '@/lib/firebase/users';
-import { misCacheGet, misCacheGetLastKnown, misCacheKey, misCacheSet } from '@/lib/mis/cache';
+import { misCacheGetLastKnown, misCacheKey, misCacheSet } from '@/lib/mis/cache';
 import { computeG4, creditedDone, emptyBucket, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
 import { CHECKLIST_PARAM_LABELS, getChecklistDetailedCounts } from '@/lib/mis/sources/checklist';
 import { getDelegationBuckets } from '@/lib/mis/sources/delegation';
@@ -49,9 +49,12 @@ export async function computeMisScoresForWeek(weekStart?: string, weekEnd?: stri
     ? { ...getMisWeekPeriod(weekStart), weekStart, weekEnd }
     : getMisWeekPeriod();
 
+  // Checklist and delegation come straight from our own D1 database — cheap to query, so a
+  // task completion must show up on the very next read. FMS already has its own cache in
+  // lib/mis/sources/fms.ts (it's a different, slower system — Google Sheets — and can lag
+  // behind by design). So this cache is kept only as a last-known-good fallback for when the
+  // live computation below fails, never as an early return that could serve a stale merge.
   const cacheKey = misCacheKey(['live', 'v2-params', week.weekStart, week.weekEnd]);
-  const cached = options.strict ? null : misCacheGet<MisPersonScore[]>(cacheKey);
-  if (cached) return cached;
   const fallback = options.strict ? null : misCacheGetLastKnown<MisPersonScore[]>(cacheKey);
 
   try {
