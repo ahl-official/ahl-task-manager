@@ -243,16 +243,34 @@ export default function ScoresClient({
 
   const selectedWeekMeta = useMemo(() => getMisWeekPeriod(weekStart || defaultWeek.weekStart), [weekStart, defaultWeek.weekStart]);
   const selectedMonthMeta = useMemo(() => getMonthRange(monthYear, monthNum), [monthYear, monthNum]);
+  const [monthRangeStart, setMonthRangeStart] = useState(selectedMonthMeta.monthStart);
+  const [monthRangeEnd, setMonthRangeEnd] = useState(selectedMonthMeta.monthEnd);
+  const isCustomMonthRange = monthRangeStart !== selectedMonthMeta.monthStart || monthRangeEnd !== selectedMonthMeta.monthEnd;
+
+  // Picking a different month/year resets the range to that month's full span, rather than
+  // carrying a stale custom range (e.g. "5th-20th") over into an unrelated month.
+  useEffect(() => {
+    setMonthRangeStart(selectedMonthMeta.monthStart);
+    setMonthRangeEnd(selectedMonthMeta.monthEnd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMonthMeta.monthKey]);
+
+  const effectiveMonthMeta = useMemo(() => ({
+    ...selectedMonthMeta,
+    monthStart: monthRangeStart,
+    monthEnd: monthRangeEnd,
+  }), [selectedMonthMeta, monthRangeStart, monthRangeEnd]);
+
   const activePeriod = useMemo(
     () => periodMode === 'monthly'
       ? {
-          weekStart: selectedMonthMeta.monthStart,
-          weekEnd: selectedMonthMeta.monthEnd,
+          weekStart: monthRangeStart,
+          weekEnd: monthRangeEnd,
           weekKey: selectedMonthMeta.monthKey,
           weekNumber: 0,
         }
       : selectedWeekMeta,
-    [periodMode, selectedMonthMeta, selectedWeekMeta],
+    [periodMode, selectedMonthMeta, selectedWeekMeta, monthRangeStart, monthRangeEnd],
   );
   const weekCacheKey = JSON.stringify([viewerRole, currentUid, periodMode, activePeriod.weekStart, activePeriod.weekEnd]);
   const isCurrentWeek = periodMode === 'weekly' && weekOptions[0]?.weekKey === selectedWeekMeta.weekKey;
@@ -387,6 +405,9 @@ export default function ScoresClient({
 
   useEffect(() => {
     if (!activePeriod.weekStart) return;
+    // Wait for a complete, well-formed range before fetching, rather than firing a request
+    // on every keystroke while a date input is mid-edit.
+    if (periodMode === 'monthly' && (!/^\d{4}-\d{2}-\d{2}$/.test(monthRangeStart) || !/^\d{4}-\d{2}-\d{2}$/.test(monthRangeEnd) || monthRangeStart > monthRangeEnd)) return;
 
     const cached = currentUid ? weeklyReports.get(weekCacheKey) : undefined;
     if (cached) {
@@ -404,7 +425,7 @@ export default function ScoresClient({
     (async () => {
       try {
         const params = periodMode === 'monthly'
-          ? new URLSearchParams({ mode: 'monthly', year: String(monthYear), month: String(monthNum) })
+          ? new URLSearchParams({ mode: 'monthly', year: String(monthYear), month: String(monthNum), startDate: monthRangeStart, endDate: monthRangeEnd })
           : new URLSearchParams({ mode: 'live', weekStart });
         if (forceMisRefresh.current) params.set('fresh', 'true');
         const res = await fetch(`/api/mis?${params.toString()}`, { signal });
@@ -434,7 +455,9 @@ export default function ScoresClient({
           if (row.name) map[`name:${String(row.name).trim().toLowerCase()}`] = payload;
         }
         const label = periodMode === 'monthly'
-          ? `${selectedMonthMeta.monthName} ${selectedMonthMeta.year} (${formatDmy(selectedMonthMeta.monthStart)} – ${formatDmy(selectedMonthMeta.monthEnd)})`
+          ? isCustomMonthRange
+            ? `Custom range (${formatDmy(monthRangeStart)} – ${formatDmy(monthRangeEnd)})`
+            : `${selectedMonthMeta.monthName} ${selectedMonthMeta.year} (${formatDmy(selectedMonthMeta.monthStart)} – ${formatDmy(selectedMonthMeta.monthEnd)})`
           : json.meta?.weekStart && json.meta?.weekEnd
             ? formatWeekLabel(json.meta.weekStart, json.meta.weekEnd)
             : formatWeekLabel(selectedWeekMeta.weekStart, selectedWeekMeta.weekEnd);
@@ -451,7 +474,7 @@ export default function ScoresClient({
       }
     })();
     return () => controller.abort();
-  }, [periodMode, monthYear, monthNum, selectedMonthMeta, weekStart, weekCacheKey, currentUid, selectedWeekMeta, activePeriod.weekStart, misRefreshVersion]);
+  }, [periodMode, monthYear, monthNum, selectedMonthMeta, monthRangeStart, monthRangeEnd, isCustomMonthRange, weekStart, weekCacheKey, currentUid, selectedWeekMeta, activePeriod.weekStart, misRefreshVersion]);
 
   function updateTask(updated?: TaskSerialized) {
     if (!updated) {
@@ -702,7 +725,7 @@ export default function ScoresClient({
         setPdfDownloadProgress(`Preparing ${downloaded + 1} of ${selected.length}: ${member.name}`);
         try {
           if (periodMode === 'monthly') {
-            await downloadMisMonthlyRangePdf(report as any, selectedMonthMeta);
+            await downloadMisMonthlyRangePdf(report as any, effectiveMonthMeta);
           } else {
             await downloadMisWeeklyPdf(report);
           }
@@ -801,7 +824,7 @@ export default function ScoresClient({
     pdfWeekLabel,
     misLoading,
     isFetchingTasks: isFetchingUserTasks,
-    monthlyMeta: periodMode === 'monthly' ? selectedMonthMeta : null,
+    monthlyMeta: periodMode === 'monthly' ? effectiveMonthMeta : null,
     checklistLateItems,
     isFetchingChecklistLate,
     onOpenChecklistItem: openChecklistItem,
@@ -954,9 +977,40 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <span className="w-full sm:w-auto text-xs font-medium text-gray-500">
-              {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
-            </span>
+            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <Calendar size={16} className="shrink-0 text-gray-400" />
+              <input
+                type="date"
+                value={monthRangeStart}
+                max={monthRangeEnd}
+                onChange={e => setMonthRangeStart(e.target.value)}
+                className="min-w-0 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
+                aria-label="Monthly range start date"
+              />
+              <span className="text-gray-400">–</span>
+              <input
+                type="date"
+                value={monthRangeEnd}
+                min={monthRangeStart}
+                onChange={e => setMonthRangeEnd(e.target.value)}
+                className="min-w-0 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
+                aria-label="Monthly range end date"
+              />
+            </div>
+
+            {isCustomMonthRange ? (
+              <button
+                type="button"
+                onClick={() => { setMonthRangeStart(selectedMonthMeta.monthStart); setMonthRangeEnd(selectedMonthMeta.monthEnd); }}
+                className="text-xs font-semibold text-brand-700 underline hover:text-brand-800"
+              >
+                Reset to full month
+              </button>
+            ) : (
+              <span className="w-full sm:w-auto text-xs font-medium text-gray-500">
+                {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
+              </span>
+            )}
           </>
         )}
         </div>
@@ -1187,9 +1241,9 @@ export default function ScoresClient({
                         mis={mis}
                         weekLabel={pdfWeekLabel}
                         loading={misLoading}
-                        monthlyMeta={periodMode === 'monthly' ? selectedMonthMeta : null}
+                        monthlyMeta={periodMode === 'monthly' ? effectiveMonthMeta : null}
                         onDownload={() => {
-                          downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? selectedMonthMeta : null);
+                          downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? effectiveMonthMeta : null);
                         }}
                       />
 

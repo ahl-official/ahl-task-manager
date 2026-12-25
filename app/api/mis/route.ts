@@ -208,10 +208,24 @@ export async function GET(req: NextRequest) {
       const isPastMonth = monthMeta.monthKey < currentMonthKey;
       const forceLive = searchParams.get('source') === 'live';
 
+      const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const rawStart = searchParams.get('startDate');
+      const rawEnd = searchParams.get('endDate');
+      const customStart = rawStart && DATE_RE.test(rawStart) ? rawStart : null;
+      const customEnd = rawEnd && DATE_RE.test(rawEnd) ? rawEnd : null;
+      const useCustomRange = Boolean(
+        customStart && customEnd && customStart <= customEnd &&
+        (customStart !== monthMeta.monthStart || customEnd !== monthMeta.monthEnd),
+      );
+      const rangeStart = useCustomRange ? customStart! : monthMeta.monthStart;
+      const rangeEnd = useCustomRange ? customEnd! : monthMeta.monthEnd;
+
       let rows: MisPersonScore[] = [];
       let monthlySource: 'snapshot' | 'live' = 'live';
 
-      if (isPastMonth && !fresh && !forceLive) {
+      // A custom range is never served from, or saved into, the whole-month snapshot —
+      // that snapshot represents the full calendar month and must stay accurate for it.
+      if (!useCustomRange && isPastMonth && !fresh && !forceLive) {
         const stored = await adminGetMisMonthlySnapshots({ year, monthKey: monthMeta.monthKey });
         if (stored.length > 0) {
           rows = stored;
@@ -220,8 +234,8 @@ export async function GET(req: NextRequest) {
       }
 
       if (rows.length === 0) {
-        rows = await computeMisScoresForWeek(monthMeta.monthStart, monthMeta.monthEnd, { strict: fresh });
-        if (canViewAll(session) && rows.length > 0) {
+        rows = await computeMisScoresForWeek(rangeStart, rangeEnd, { strict: fresh });
+        if (!useCustomRange && canViewAll(session) && rows.length > 0) {
           saveMisMonthlySnapshots({ year, month, rows }).catch(err => {
             console.error('[MIS monthly] Background snapshot save failed:', err);
           });
@@ -242,7 +256,7 @@ export async function GET(req: NextRequest) {
         );
       }
       let taskCounts = await cfApi<Array<{ uid: string; name: string; department: string; planned: number; active: number; pending: number; completed: number; overdue: number }>>(
-        '/mis/delegation-counts?' + new URLSearchParams({ weekStart: monthMeta.monthStart, weekEnd: monthMeta.monthEnd, ...(fresh ? { fresh: 'true' } : {}) }),
+        '/mis/delegation-counts?' + new URLSearchParams({ weekStart: rangeStart, weekEnd: rangeEnd, ...(fresh ? { fresh: 'true' } : {}) }),
       );
       if (!canViewAll(session)) taskCounts = taskCounts.filter(row => row.uid === session.uid);
       else if (session.role === 'leader') taskCounts = taskCounts.filter(row =>
@@ -253,11 +267,11 @@ export async function GET(req: NextRequest) {
           ...applyLateCredit(row),
           gapLabel: formatGapPercent(applyLateCredit(row).gapPercent),
           weekKey: monthMeta.monthKey,
-          weekStart: monthMeta.monthStart,
-          weekEnd: monthMeta.monthEnd,
+          weekStart: rangeStart,
+          weekEnd: rangeEnd,
           monthKey: monthMeta.monthKey,
-          monthStart: monthMeta.monthStart,
-          monthEnd: monthMeta.monthEnd,
+          monthStart: rangeStart,
+          monthEnd: rangeEnd,
           monthName: monthMeta.monthName,
           year: monthMeta.year,
         })),
@@ -266,14 +280,15 @@ export async function GET(req: NextRequest) {
           year,
           month,
           weekKey: monthMeta.monthKey,
-          weekStart: monthMeta.monthStart,
-          weekEnd: monthMeta.monthEnd,
+          weekStart: rangeStart,
+          weekEnd: rangeEnd,
           monthKey: monthMeta.monthKey,
-          monthStart: monthMeta.monthStart,
-          monthEnd: monthMeta.monthEnd,
+          monthStart: rangeStart,
+          monthEnd: rangeEnd,
           monthName: monthMeta.monthName,
           source: monthlySource,
           elevated: canViewAll(session),
+          range: useCustomRange ? { startDate: customStart, endDate: customEnd, custom: true } : { startDate: monthMeta.monthStart, endDate: monthMeta.monthEnd, custom: false },
         },
       }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
