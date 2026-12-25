@@ -71,6 +71,11 @@ ehthumbs.db
 .dev.vars
 outputs/
 
+# Internal project reference doc (account IDs/emails/service names — not secret
+# values, but kept local-only rather than in git history)
+/AHL-Task-Manager-Project-Reference.pdf
+/docs/
+
 # AppsScript cloned code & reference dumps
 APPSCRIPT CODES/
 appscript/
