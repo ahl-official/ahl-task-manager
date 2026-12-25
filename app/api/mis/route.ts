@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
 import { computeMisScoresForWeek, overlayLiveFmsOnScores } from '@/lib/mis/compute';
 import { buildMisMasterReport } from '@/lib/mis/masterReport';
-import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
+import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
 import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetLatestMisByPerson, adminGetMisWeeklySnapshots, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { adminGetMisMonthlySnapshots, getMonthDateRange, saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
 import { buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
-import type { MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
+import type { MisMonthlyPersonReport, MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
 import { misCacheKey, misCacheSet } from '@/lib/mis/cache';
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { cfApi } from '@/lib/cloudflare/api';
@@ -114,25 +114,59 @@ export async function GET(req: NextRequest) {
       if (!Number.isInteger(year) || year < 2020 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
         return NextResponse.json({ success: false, error: 'Invalid month or year' }, { status: 400 });
       }
-      const current = getMisWeekPeriod();
-      // Include the active week for the current month so newly completed work moves the monthly score immediately.
-      const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
-      const snapshots = slots.length
-        ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
-        : [];
-      const scores: MisPersonScore[] = [];
-      for (let index = 0; index < slots.length; index += 2) {
-        const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
-          snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
-          preferSnapshot: slot.weekStart < current.weekStart,
-          fresh,
-        })));
-        for (const result of weeks) scores.push(...result.rows);
-      }
+      const defaultRange = getMonthDateRange(year, month);
+      const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const rawStart = searchParams.get('startDate');
+      const rawEnd = searchParams.get('endDate');
+      const customStart = rawStart && DATE_RE.test(rawStart) ? rawStart : null;
+      const customEnd = rawEnd && DATE_RE.test(rawEnd) ? rawEnd : null;
+      // An admin-chosen range replaces the whole-month, week-bucketed aggregation below with
+      // a single live score computed over exactly those dates (so excluded days are excluded,
+      // not just hidden) — only when it actually differs from the plain calendar month.
+      const useCustomRange = Boolean(
+        customStart && customEnd && customStart <= customEnd &&
+        (customStart !== defaultRange.monthStart || customEnd !== defaultRange.monthEnd),
+      );
+
       const users = await adminGetAllUsers();
       const byUid = new Map(users.map(user => [user.uid, user]));
       const byName = new Map(users.map(user => [normalizePersonName(user.name), user]));
-      let reports = buildMonthlyReportsFromSnapshots(scores, year, month - 1).filter(row => {
+
+      let reports: MisMonthlyPersonReport[];
+      if (useCustomRange) {
+        // Not forced strict: lets repeat requests for the same range reuse computeMisScoresForWeek's
+        // own ~60s cache instead of re-hitting Sheets/D1 live on every load, same as a normal week does.
+        const rangeScores = await computeMisScoresForWeek(customStart!, customEnd!, { strict: fresh });
+        reports = rangeScores.map(row => ({
+          uid: row.uid,
+          name: row.name,
+          department: row.department,
+          waNumber: row.waNumber,
+          w1: null, w2: null, w3: null, w4: null, w5: null,
+          ms: workDoneOnTimeGap(row),
+          monthKey: defaultRange.monthKey,
+          monthName: defaultRange.monthName,
+        }));
+      } else {
+        const current = getMisWeekPeriod();
+        // Include the active week for the current month so newly completed work moves the monthly score immediately.
+        const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
+        const snapshots = slots.length
+          ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
+          : [];
+        const scores: MisPersonScore[] = [];
+        for (let index = 0; index < slots.length; index += 2) {
+          const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
+            snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
+            preferSnapshot: slot.weekStart < current.weekStart,
+            fresh,
+          })));
+          for (const result of weeks) scores.push(...result.rows);
+        }
+        reports = buildMonthlyReportsFromSnapshots(scores, year, month - 1);
+      }
+
+      reports = reports.filter(row => {
         const user = (row.uid ? byUid.get(row.uid) : undefined) ?? byName.get(normalizePersonName(row.name));
         if (isVinittUser(user) || isVinittUser({ uid: row.uid, name: row.name })) return false;
         return user?.isActive === true && row.ms !== null;
@@ -153,7 +187,12 @@ export async function GET(req: NextRequest) {
           w5Label: formatGapPercent(row.w5),
           msLabel: formatGapPercent(row.ms),
         })),
-        meta: { year, month, elevated: canViewAll(session) },
+        meta: {
+          year,
+          month,
+          elevated: canViewAll(session),
+          range: useCustomRange ? { startDate: customStart, endDate: customEnd, custom: true } : { startDate: defaultRange.monthStart, endDate: defaultRange.monthEnd, custom: false },
+        },
       }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
 

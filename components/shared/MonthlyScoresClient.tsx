@@ -33,21 +33,42 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 
 const monthlyReports = createTabCache<MonthlyRow[]>(60_000);
 
+function monthDateRange(year: number, month1To12: number) {
+  const monthStr = String(month1To12).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+  return {
+    start: `${year}-${monthStr}-01`,
+    end: `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
 export default function MonthlyScoresClient({ currentUid }: { currentUid: string }) {
   const today = indiaTodayKey();
   const currentYear = Number(today.slice(0, 4));
   const currentMonth = Number(today.slice(5, 7));
   const [year, setYear] = useState(currentMonth === 1 ? currentYear - 1 : currentYear);
   const [month, setMonth] = useState(currentMonth === 1 ? 12 : currentMonth - 1);
+  const defaultRange = useMemo(() => monthDateRange(year, month), [year, month]);
+  const [startDate, setStartDate] = useState(defaultRange.start);
+  const [endDate, setEndDate] = useState(defaultRange.end);
   const [rows, setRows] = useState<MonthlyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
   const forceRefresh = useRef(false);
-  const cacheKey = JSON.stringify([currentUid, year, month]);
+  const isCustomRange = startDate !== defaultRange.start || endDate !== defaultRange.end;
+  const cacheKey = JSON.stringify([currentUid, year, month, startDate, endDate]);
 
   const monthName = MONTHS[month - 1] || 'Month';
+
+  // Switching month/year resets the range to that month's full span, rather than
+  // carrying a stale custom range over (e.g. "5th–20th") into an unrelated month.
+  useEffect(() => {
+    setStartDate(defaultRange.start);
+    setEndDate(defaultRange.end);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, month]);
 
   useEffect(() => {
     const handleTaskScoreUpdate = () => {
@@ -72,6 +93,9 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
   }, []);
 
   useEffect(() => {
+    // Wait for a complete, well-formed range (both ends filled, start not after end)
+    // rather than firing a request on every keystroke of a date input.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || startDate > endDate) return;
     const cached = monthlyReports.get(cacheKey);
     if (cached) {
       setRows(cached);
@@ -83,7 +107,7 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
     setError('');
     setLoading(true);
     setRows([]);
-    fetch(`/api/mis?mode=monthly-leaderboard&year=${year}&month=${month}${forceRefresh.current ? '&fresh=true' : ''}`, { cache: 'no-store', signal: controller.signal })
+    fetch(`/api/mis?mode=monthly-leaderboard&year=${year}&month=${month}&startDate=${startDate}&endDate=${endDate}${forceRefresh.current ? '&fresh=true' : ''}`, { cache: 'no-store', signal: controller.signal })
       .then(async response => {
         const payload = await response.json();
         if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not load monthly scores');
@@ -98,7 +122,7 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
       .catch(err => { if (!controller.signal.aborted) setError(err.message || 'Could not load monthly scores'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [year, month, cacheKey, refreshVersion]);
+  }, [year, month, startDate, endDate, cacheKey, refreshVersion]);
 
   const ranked = useMemo(() => {
     return rows
@@ -114,9 +138,13 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
   async function handleDownloadPdf() {
     if (isDownloading || ranked.length === 0) return;
     setIsDownloading(true);
+    const rangeLabel = isCustomRange ? `${startDate} to ${endDate}` : `${monthName} ${year}`;
+    // Filename-safe label for custom ranges: downloadMonthlySummaryTablePdf builds the
+    // download filename as "Monthly_Scores_<monthName>_<year>.pdf", so avoid spaces/colons.
+    const pdfLabel = isCustomRange ? `${startDate}_to_${endDate}` : monthName;
     try {
-      await downloadMonthlySummaryTablePdf(ranked, monthName, year);
-      toast.success(`Downloaded Monthly Scores PDF for ${monthName} ${year}`);
+      await downloadMonthlySummaryTablePdf(ranked, pdfLabel, year);
+      toast.success(`Downloaded Monthly Scores PDF for ${rangeLabel}`);
     } catch (err: any) {
       toast.error(`Failed to generate PDF: ${err?.message || 'Error'}`);
     } finally {
@@ -129,7 +157,11 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">Monthly Scores</h1>
-          <p className="mt-1 text-sm text-gray-500">Weekly scores and monthly average for {monthName} {year}, ranked from lowest to highest score.</p>
+          <p className="mt-1 text-sm text-gray-500">
+            {isCustomRange
+              ? `Score computed for the custom range ${startDate} to ${endDate}, ranked from lowest to highest score.`
+              : `Weekly scores and monthly average for ${monthName} ${year}, ranked from lowest to highest score.`}
+          </p>
         </div>
 
         <div>
@@ -171,6 +203,37 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
             ))}
           </select>
         </label>
+        <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
+          From:
+          <input
+            type="date"
+            aria-label="Range start date"
+            className="ml-2 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-normal text-gray-900 shadow-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+            value={startDate}
+            max={endDate}
+            onChange={event => setStartDate(event.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
+          To:
+          <input
+            type="date"
+            aria-label="Range end date"
+            className="ml-2 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-normal text-gray-900 shadow-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+            value={endDate}
+            min={startDate}
+            onChange={event => setEndDate(event.target.value)}
+          />
+        </label>
+        {isCustomRange && (
+          <button
+            type="button"
+            onClick={() => { setStartDate(defaultRange.start); setEndDate(defaultRange.end); }}
+            className="text-xs font-semibold text-brand-700 underline hover:text-brand-800"
+          >
+            Reset to full month
+          </button>
+        )}
         <span className="w-full sm:w-auto text-xs text-gray-500 sm:ml-auto">
           {ranked.length} active staff member{ranked.length === 1 ? '' : 's'} ranked
         </span>
@@ -201,10 +264,10 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
               <th className="px-4 py-3.5 text-center w-12 text-gray-900">#</th>
               <th className="px-4 py-3.5 text-gray-900">Person Name</th>
               <th className="px-4 py-3.5 text-gray-900">Department</th>
-              {[1, 2, 3, 4, 5].map(week => (
+              {!isCustomRange && [1, 2, 3, 4, 5].map(week => (
                 <th key={week} className="px-4 py-3.5 text-right text-gray-900">Week {week}</th>
               ))}
-              <th className="px-4 py-3.5 text-right font-black text-gray-950">Monthly Score</th>
+              <th className="px-4 py-3.5 text-right font-black text-gray-950">{isCustomRange ? 'Range Score' : 'Monthly Score'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200">
@@ -233,7 +296,7 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
                   <td className="px-4 py-3 text-center text-gray-800 text-xs font-bold">{index + 1}</td>
                   <td className="px-4 py-3 font-bold text-gray-950 text-sm">{row.name}</td>
                   <td className="px-4 py-3 text-gray-700 text-xs font-semibold">{row.department || '—'}</td>
-                  {weekScores.map((item, wIndex) => {
+                  {!isCustomRange && weekScores.map((item, wIndex) => {
                     const { score, label } = item;
                     if (score === null || score === undefined || !label || label === '—') {
                       return (
@@ -274,7 +337,9 @@ export default function MonthlyScoresClient({ currentUid }: { currentUid: string
           </tbody>
         </table>
         {!loading && !error && ranked.length === 0 && (
-          <p className="p-8 text-center text-sm text-gray-500">No saved weekly scores for {monthName} {year}.</p>
+          <p className="p-8 text-center text-sm text-gray-500">
+            {isCustomRange ? `No scores for ${startDate} to ${endDate}.` : `No saved weekly scores for ${monthName} ${year}.`}
+          </p>
         )}
         {loading && (
           <div className="p-8 text-center text-sm text-gray-500 flex items-center justify-center gap-2">
