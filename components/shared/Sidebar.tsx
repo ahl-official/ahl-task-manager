@@ -7,7 +7,7 @@ import {
   LayoutDashboard, CheckSquare, Users, Calendar,
   BarChart2, RefreshCw, PlusCircle, LogOut, Menu, X,
   Building2, ListChecks, HelpCircle, Layers, Trash2, ClipboardList,
-  Lightbulb,
+  Lightbulb, Mic,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,7 @@ const ADMIN_NAV = [
   { href: '/admin/deleted',     icon: Trash2,          label: 'Deleted'    },
   { href: '/admin/calendar',    icon: Calendar,        label: 'Calendar'   },
   { href: '/admin/create-task', icon: PlusCircle,      label: 'Create Task'},
+  { href: '/admin/drafts',      icon: Mic,             label: 'Voice Drafts'},
   { href: '/admin/revisions',   icon: RefreshCw,       label: 'Revisions'  },
   { href: '/admin/scores',      icon: BarChart2,       label: 'Scores'     },
   { href: '/admin/monthly-scores', icon: BarChart2,    label: 'Monthly Scores' },

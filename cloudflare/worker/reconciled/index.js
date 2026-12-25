@@ -1,6 +1,7 @@
 import { routeLifecycle } from './lifecycle.js';
 import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, invalidateReadCache, syncCachedTasksFromMutation, adjustTaskCount, ensureTaskCountsTable } from './read-optimizations.js';
 import { routeIdeas } from './ideas.js';
+import { routeDrafts } from './drafts.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
 import { routeHelpdesk, evaluateHrSlaPenalties, getHrPenaltySummaryMap } from './helpdesk.js';
 var __defProp = Object.defineProperty;
@@ -3652,7 +3653,7 @@ var index_default = {
       if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
       const cached=getCachedRead(req,url);
       if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});
-      const response = await routeHelpdesk(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || await routeIdeas(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
+      const response = await routeHelpdesk(req,wrappedEnv,url,{nextTaskId,taskFromRow,adjustTaskCount,ensureTaskCountsTable}) || await routeLifecycle(req,wrappedEnv,url,{nextTaskId,taskFromRow,revisionFromRow,resolveRecurringDefinition,buildMonthPeriodRows,periodRowId,adjustTaskCount,deleteRecurringDefinition,refreshDelegationForTaskChange}) || await routeTrash(req,wrappedEnv,url,{adjustTaskCount,refreshDelegationForTaskChange,refreshChecklistMisSnapshot,invalidateTemplates:()=>{activeTemplateIdsCache=null;}}) || await routeReadOptimizations(req,wrappedEnv,url,taskFromRow) || await routeUsers(req, wrappedEnv, url) || await routeDepartments(req, wrappedEnv, url) || await routeTasks(req, wrappedEnv, url) || await routeScores(req, wrappedEnv, url) || await routeRevisions(req, wrappedEnv, url) || await routeCrm(req, wrappedEnv, url) || await routeAutomations(req, wrappedEnv, url) || await routeMis(req, wrappedEnv, url) || await routeRecurring(req, wrappedEnv, url) || await routeChecklist(req, wrappedEnv, url) || await routeIdeas(req, wrappedEnv, url) || await routeDrafts(req, wrappedEnv, url) || json({ success: false, error: "Not found" }, { status: 404 });
       if (response.status >= 500) {
         const cloned = response.clone();
         let detail = "";
