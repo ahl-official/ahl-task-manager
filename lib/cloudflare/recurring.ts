@@ -89,23 +89,11 @@ export interface RecurringMisCounts {
   }>;
 }
 
-export interface LocalCompletionRecord {
-  templateId: string;
-  title?: string;
-  description?: string;
-  department?: string;
-  userId?: string;
-  userName?: string;
-  category?: string;
-  completedAt: string;
-  status: 'Completed' | 'Verified' | 'Dead';
-  remark?: string;
-  remarkBy?: string;
-}
-
-// In-memory store for local testing prior to Cloudflare Worker deployment
+// In-memory store for local testing prior to Cloudflare Worker deployment.
+// Templates only: completeRecurringTask() always throws when Cloudflare isn't
+// configured rather than silently faking a persisted completion, so there is
+// deliberately no local completions store to go with it.
 const localTemplates: RecurringTemplate[] = [];
-const localCompletions = new Map<string, LocalCompletionRecord>();
 
 export async function getRecurringTemplates(params?: {
   category?: string;
@@ -344,11 +332,9 @@ export async function getRecurringChecklist(params: {
       periodEnd = endOfMonthDate;
     }
 
-    const comp = localCompletions.get(`${t.id}:${periodKey}`);
-    const completed = Boolean(comp && (comp.status === 'Completed' || comp.status === 'Verified'));
-    const isDead = Boolean(comp && comp.status === 'Dead');
-    const itemStatus: 'Completed' | 'Verified' | 'Pending' | 'Dead' = comp ? (comp.status as any) : 'Pending';
-
+    // completeRecurringTask() always throws when Cloudflare isn't configured (see its
+    // comment: an in-memory fallback must not report a persisted completion), so every
+    // occurrence here is permanently Pending — there is no completion store to read from.
     return {
       id: `${t.id}:${periodKey}`,
       taskId: t.id,
@@ -368,63 +354,19 @@ export async function getRecurringChecklist(params: {
       periodStart,
       periodEnd,
       dueDate,
-      completed,
-      completedAt: comp?.completedAt || null,
+      completed: false,
+      completedAt: null,
       isOnTime: true,
-      status: itemStatus,
-      dead: isDead,
-      deadAt: isDead ? comp?.completedAt || null : null,
-      remark: comp?.remark || '',
-      remarkBy: comp?.remarkBy || '',
+      status: 'Pending' as const,
+      dead: false,
+      deadAt: null,
+      remark: '',
+      remarkBy: '',
       remarkAt: null,
       label: `${t.category} Task`,
       canComplete: true,
       canManage: true,
     };
-  });
-
-  // Also include completed tasks whose template was deleted so past date filters still show them
-  const existingIds = new Set(resultItems.map(it => it.taskId));
-  localCompletions.forEach((comp, k) => {
-    const [tId, pKey] = k.split(':');
-    const matchesPeriod = pKey === targetDate || (params.category?.toLowerCase() === 'monthly' && pKey === monthKey);
-    if (matchesPeriod && !existingIds.has(tId)) {
-      if (params.category && params.category.toLowerCase() !== 'all' && comp.category?.toLowerCase() !== params.category.toLowerCase()) return;
-      if (params.userName && comp.userName?.toLowerCase() !== params.userName.toLowerCase()) return;
-
-      resultItems.push({
-        id: `${tId}:${pKey}`,
-        taskId: tId,
-        templateId: tId,
-        userId: comp.userId || '',
-        userName: comp.userName || 'Unassigned',
-        department: comp.department || '',
-        description: comp.description || comp.title || 'Recurring Task (Completed)',
-        title: comp.title || 'Recurring Task',
-        notes: comp.description || '',
-        category: (comp.category ? comp.category.charAt(0).toUpperCase() + comp.category.slice(1).toLowerCase() : 'Daily') as any,
-        frequency: comp.category || 'Daily',
-        dayOfWeek: null,
-        dayOfMonth: null,
-        timeOfDay: '10:00',
-        periodKey: pKey,
-        periodStart: pKey,
-        periodEnd: pKey,
-        dueDate: pKey,
-        completed: comp.status === 'Completed' || comp.status === 'Verified',
-        completedAt: comp.completedAt,
-        isOnTime: true,
-        status: comp.status,
-        dead: comp.status === 'Dead',
-        deadAt: comp.status === 'Dead' ? comp.completedAt : null,
-        remark: comp.remark || '',
-        remarkBy: comp.remarkBy || '',
-        remarkAt: null,
-        label: `${comp.category || 'Recurring'} Task`,
-        canComplete: false,
-        canManage: true,
-      });
-    }
   });
 
   return resultItems;
