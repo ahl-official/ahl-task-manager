@@ -537,8 +537,17 @@ async function routeUsers(req, env, url) {
     if (!current) return json({ success: false, error: "User not found" }, { status: 404 });
     const wa = data.waNumber ? normalizeWa(data.waNumber) : current.waNumber;
     const waCommandsDisabled = data.waCommandsDisabled !== void 0 ? (data.waCommandsDisabled ? 1 : 0) : (current.waCommandsDisabled ? 1 : 0);
-    await env.DB.prepare("UPDATE users SET name = ?, wa_number = ?, wa_number_last10 = ?, role = ?, department = ?, is_active = ?, wa_commands_disabled = ?, updated_at = ? WHERE uid = ?").bind(data.name ?? current.name, wa, waLast10(wa), data.role ?? current.role, data.department ?? current.department, data.isActive === false ? 0 : 1, waCommandsDisabled, nowIso(), data.uid).run();
+    const nextRole = data.role ?? current.role;
+    const nextIsActive = data.isActive === false ? 0 : 1;
+    await env.DB.prepare("UPDATE users SET name = ?, wa_number = ?, wa_number_last10 = ?, role = ?, department = ?, is_active = ?, wa_commands_disabled = ?, updated_at = ? WHERE uid = ?").bind(data.name ?? current.name, wa, waLast10(wa), nextRole, data.department ?? current.department, nextIsActive, waCommandsDisabled, nowIso(), data.uid).run();
     await env.DB.prepare("UPDATE scores SET name = ?, department = ?, wa_number = ?, last_updated = ? WHERE uid = ?").bind(data.name ?? current.name, data.department ?? current.department, wa, nowIso(), data.uid).run();
+    // Only privilege/access changes are audit-logged here, not every routine edit (name, department, WA number).
+    if (nextRole !== current.role) {
+      await log(env, "USER_ROLE_CHANGED", `${current.name} (${data.uid}) role changed: ${current.role} -> ${nextRole}`, { uid: data.uid }).catch(() => {});
+    }
+    if (Boolean(nextIsActive) !== current.isActive) {
+      await log(env, nextIsActive ? "USER_REACTIVATED" : "USER_DEACTIVATED", `${current.name} (${data.uid}) ${nextIsActive ? "reactivated" : "deactivated"}`, { uid: data.uid }).catch(() => {});
+    }
     return json({ success: true, data: userFromRow(await env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(data.uid).first()) });
   }
   if (url.pathname === "/users" && req.method === "DELETE") {
@@ -579,6 +588,7 @@ async function routeDepartments(req, env, url) {
         env.DB.prepare("DELETE FROM departments"),
         env.DB.prepare("UPDATE users SET department = '', updated_at = ?").bind(nowIso())
       ]);
+      await log(env, "DEPARTMENTS_PURGED", "All departments deleted and user department assignments cleared", {}).catch(() => {});
       return json({ success: true });
     }
     const id = url.searchParams.get("id");
@@ -588,6 +598,7 @@ async function routeDepartments(req, env, url) {
       env.DB.prepare("DELETE FROM departments WHERE id = ?").bind(id),
       env.DB.prepare("UPDATE users SET department = '', updated_at = ? WHERE department = ?").bind(nowIso(), dep?.name || "")
     ]);
+    await log(env, "DEPARTMENT_DELETED", `Department "${dep?.name || id}" deleted; member department assignments cleared`, {}).catch(() => {});
     return json({ success: true });
   }
   return null;
@@ -1243,24 +1254,39 @@ async function routeTasks(req, env, url) {
     const affectedUsers = new Set();
     let updated = 0, skipped = 0;
     const changedTasks = [];
+    // Fetch all referenced tasks in one round trip instead of one SELECT per item.
+    const taskIds = [...new Set(items.map(item => item.taskId))];
+    const existingRows = await env.DB.prepare(
+      `SELECT * FROM tasks_current WHERE task_id IN (${taskIds.map(() => "?").join(",")})`
+    ).bind(...taskIds).all();
+    const existingById = new Map((existingRows.results || []).map(row => [row.task_id, row]));
+    const now = nowIso();
+    const pending = [];
     for (const item of items) {
-      const existing = await env.DB.prepare("SELECT * FROM tasks_current WHERE task_id=?").bind(item.taskId).first();
+      const existing = existingById.get(item.taskId);
       if (!existing || !open.has(existing.status) || existing.assigned_to !== item.assignedTo ||
           ["daily", "weekly", "monthly"].includes(String(existing.category || "").toLowerCase()) ||
           String(existing.updated_at || "") !== item.expectedUpdatedAt) { skipped++; continue; }
       const nextStatus = item.status || existing.status;
       const nextEndDate = item.endDate || existing.end_date;
       if (nextStatus === existing.status && nextEndDate === existing.end_date) { skipped++; continue; }
-      const now = nowIso();
       const period = item.endDate ? periodFields(item.endDate) : { dayKey: existing.day_key, monthKey: existing.month_key };
       const completed = nextStatus === "Completed" || nextStatus === "Verified";
       const completedAt = completed ? (existing.completed_at || now) : existing.completed_at;
       const verifiedAt = nextStatus === "Verified" ? (existing.verified_at || now) : existing.verified_at;
       const acceptedAt = completed ? (existing.accepted_at || now) : existing.accepted_at;
-      const result = await env.DB.prepare(
-        "UPDATE tasks_current SET status=?,end_date=?,completed_at=?,verified_at=?,accepted_at=?,day_key=?,month_key=?,updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?"
-      ).bind(nextStatus, nextEndDate, completedAt, verifiedAt, acceptedAt, period.dayKey, period.monthKey, now, item.taskId, existing.status, item.expectedUpdatedAt).run();
-      if (!result.meta?.changes) { skipped++; continue; }
+      pending.push({ item, existing, nextStatus, nextEndDate, completed, completedAt, verifiedAt, acceptedAt, period });
+    }
+    // Run all the per-item optimistic-concurrency UPDATEs in a single batched round trip.
+    const batchResults = pending.length
+      ? await env.DB.batch(pending.map(p => env.DB.prepare(
+          "UPDATE tasks_current SET status=?,end_date=?,completed_at=?,verified_at=?,accepted_at=?,day_key=?,month_key=?,updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?"
+        ).bind(p.nextStatus, p.nextEndDate, p.completedAt, p.verifiedAt, p.acceptedAt, p.period.dayKey, p.period.monthKey, now, p.item.taskId, p.existing.status, p.item.expectedUpdatedAt)))
+      : [];
+    for (let i = 0; i < pending.length; i++) {
+      const p = pending[i];
+      const { existing, nextStatus, nextEndDate, completed } = p;
+      if (!batchResults[i]?.meta?.changes) { skipped++; continue; }
       updated++;
       if (nextStatus !== existing.status) await adjustTaskCount(env, existing, { ...existing, status: nextStatus });
       if (existing.assigned_to && completed && existing.status !== "Completed" && existing.status !== "Verified") {

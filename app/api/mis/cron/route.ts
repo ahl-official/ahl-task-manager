@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/utils/auth';
+import { isCronOrAdmin } from '@/lib/utils/cronAuth';
 import {
   addDataToMISData,
   archiveData,
@@ -7,15 +7,6 @@ import {
 } from '@/lib/mis/appsScript';
 import { generateAndSendMonthlyMisReports } from '@/lib/mis/monthlyReport';
 import { archiveMisGaps, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
-
-function authorized(req: NextRequest) {
-  const headerSecret = req.headers.get('x-cron-secret');
-  const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (process.env.CRON_SECRET && (headerSecret === process.env.CRON_SECRET || bearer === process.env.CRON_SECRET)) {
-    return true;
-  }
-  return false;
-}
 
 function logCron(level: 'info' | 'warn' | 'error', action: string, message: string, extra?: unknown) {
   const prefix = `[MIS cron] action=${action}`;
@@ -173,9 +164,7 @@ async function handleCron(method: 'GET' | 'POST', action: string, body: Record<s
 }
 
 export async function POST(req: NextRequest) {
-  const cronOk = authorized(req);
-  const session = cronOk ? null : await getSession();
-  if (!cronOk && (!session || session.role !== 'admin')) {
+  if (!(await isCronOrAdmin(req))) {
     logCron('error', 'auth', 'POST unauthorized');
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
@@ -186,7 +175,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!authorized(req)) {
+  if (!(await isCronOrAdmin(req))) {
     logCron('error', 'auth', 'GET unauthorized — check CRON_SECRET');
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
