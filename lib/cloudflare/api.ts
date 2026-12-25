@@ -25,10 +25,16 @@ export function hasCloudflareApi() {
   return !!API_URL;
 }
 
+// Generous enough to cover D1-backed reads/writes and the occasional heavier
+// aggregation call, but short enough that a dropped connection to the Worker
+// fails fast with a clear error instead of hanging until the platform's own
+// request timeout kills it.
+const DEFAULT_TIMEOUT_MS = 20_000;
+
 export async function cfApi<T>(
   path: string,
   init: RequestInit = {},
-  options: { auth?: boolean; fallback?: T } = {},
+  options: { auth?: boolean; fallback?: T; timeoutMs?: number } = {},
 ): Promise<T> {
   if (!API_URL) {
     if ('fallback' in options) return options.fallback as T;
@@ -39,11 +45,20 @@ export async function cfApi<T>(
   headers.set('content-type', headers.get('content-type') || 'application/json');
   if (options.auth !== false && API_SECRET) headers.set('authorization', `Bearer ${API_SECRET}`);
 
-  const res = await fetch(`${API_URL.replace(/\/$/, '')}${path}`, {
-    ...init,
-    headers,
-    cache: 'no-store',
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL.replace(/\/$/, '')}${path}`, {
+      ...init,
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    });
+  } catch (err: any) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw new CloudflareApiError(`Cloudflare API request timed out: ${path}`, 504);
+    }
+    throw err;
+  }
 
   const payload = await res.json().catch(() => ({ success: false, error: res.statusText })) as ApiEnvelope<T>;
   if (!res.ok || !payload.success) {

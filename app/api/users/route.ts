@@ -90,8 +90,15 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const { uid, ...data } = await req.json();
-    if (data.role) data.role = normalizeRole(data.role);
+    const { uid, ...rawData } = await req.json();
+    // Whitelist: only fields the admin Users UI actually edits may be updated here,
+    // so an unexpected extra field in the request body can never reach adminUpdateUser.
+    const EDITABLE_FIELDS = ['name', 'waNumber', 'role', 'department', 'isActive', 'waCommandsDisabled'] as const;
+    const data: Partial<AHLUser> = {};
+    for (const field of EDITABLE_FIELDS) {
+      if (rawData[field] !== undefined) (data as Record<string, unknown>)[field] = rawData[field];
+    }
+    if (data.role) data.role = normalizeRole(data.role) as AHLUser['role'];
     await adminUpdateUser(uid, data);
 
     if (!hasCloudflareApi() && (data.role || data.department || data.waNumber || data.name)) {
