@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRightLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Circle, Download, MessageSquare, Loader2, MoreVertical, Pencil, RotateCcw, Search, X, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -59,6 +59,240 @@ function isGraceDay(row: ChecklistRow) {
   const due = (row.dueDate || row.periodKey || '').slice(0, 10);
   return Boolean(due && indiaDayOffset(due, indiaTodayKey()) === 1);
 }
+
+interface ChecklistRowItemProps {
+  row: ChecklistRow;
+  isAdmin: boolean;
+  isTargetRow: boolean;
+  targetRowRef: Ref<HTMLDivElement>;
+  isSelectable: boolean;
+  isSelected: boolean;
+  onToggleSelect: (rowId: string) => void;
+  isTicking: boolean;
+  onTick: (row: ChecklistRow) => void;
+  onUncomplete: (row: ChecklistRow) => void;
+  isRemarkOpen: boolean;
+  remarkValue: string;
+  onRemarkChange: (value: string) => void;
+  onToggleRemark: (rowId: string) => void;
+  onSubmitRemark: (row: ChecklistRow) => void;
+  isMenuOpen: boolean;
+  menuPos: { top: number; right: number } | null;
+  onToggleMenu: (row: ChecklistRow, rect: DOMRect) => void;
+  onCloseMenu: () => void;
+  onEditDescription: (row: ChecklistRow) => void;
+  onShiftTask: (row: ChecklistRow) => void;
+}
+
+// Memoized so a state change affecting one row (ticking, remark, menu) only
+// re-renders that row instead of the whole visible list.
+const ChecklistRowItem = memo(function ChecklistRowItem({
+  row, isAdmin, isTargetRow, targetRowRef, isSelectable, isSelected, onToggleSelect,
+  isTicking, onTick, onUncomplete, isRemarkOpen, remarkValue, onRemarkChange, onToggleRemark, onSubmitRemark,
+  isMenuOpen, menuPos, onToggleMenu, onCloseMenu, onEditDescription, onShiftTask,
+}: ChecklistRowItemProps) {
+  return (
+    <div
+      ref={isTargetRow ? targetRowRef : undefined}
+      tabIndex={isTargetRow ? -1 : undefined}
+      className={cn('flex flex-col gap-3 px-5 py-4', row.dead && 'bg-red-50',
+        isTargetRow && 'bg-brand-50 ring-2 ring-inset ring-brand-400')}
+    >
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          {isSelectable && (
+            <div className="pt-0.5 shrink-0" onClick={e => e.stopPropagation()}>
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onChange={() => onToggleSelect(row.id)}
+                className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
+                title="Select task"
+              />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs text-brand-600">{row.taskId}</span>
+            {isTargetRow &&
+              <span className="rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-semibold text-white">Selected task</span>}
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">{row.label}</span>
+            <span className={cn(
+              'badge text-[10px]',
+              (row.completed || row.status === 'Verified') ? 'bg-green-100 text-green-700' :
+                row.dead ? 'bg-red-600 text-white' :
+                  'bg-amber-100 text-amber-700'
+            )}>
+              {row.status === 'Verified' ? 'Completed' : row.status}
+            </span>
+            {row.mine && <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-700">Mine</span>}
+            {row.isPast && !row.completed && !row.dead && (
+              <span className="rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600">Past</span>
+            )}
+            {(row as any).isFuture && (
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-600">Upcoming</span>
+            )}
+          </div>
+          <p className="text-sm font-semibold text-gray-900">{row.description}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-gray-400">
+            <span>Period: {row.periodKey}</span>
+            <span>Due: {formatDate(row.dueDate)}</span>
+            <span>{row.userName}{row.department ? ` · ${row.department}` : ''}</span>
+            {(row.completed || row.status === 'Verified') && row.completedAt && (
+              <span>Done: {formatIndiaDateTime(row.completedAt)}</span>
+            )}
+          </div>
+          {row.remark && (
+            <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2">
+              <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">
+                Remarks {row.remarkBy ? `• ${row.remarkBy}` : ''}{row.remarkAt ? ` • ${formatIndiaDateTime(row.remarkAt)}` : ''}
+              </p>
+              <p className="whitespace-pre-line text-xs text-gray-700">{row.remark}</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Standalone completion indicator always visible */}
+          <span
+            title={row.completed ? 'Completed' : 'Not yet completed'}
+            className={cn(
+              'flex items-center justify-center rounded-full',
+              row.completed ? 'text-green-500' : 'text-gray-300'
+            )}
+          >
+            {isTicking
+              ? <Loader2 size={22} className="animate-spin text-brand-400" />
+              : row.completed
+              ? <CheckCircle2 size={22} />
+              : <Circle size={22} />}
+          </span>
+          {!row.dead && !row.completed && (row.canComplete || isAdmin) && (
+            <button
+              type="button"
+              onClick={() => onTick(row)}
+              disabled={isTicking}
+              className={cn(
+                'inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white cursor-pointer transition-colors disabled:opacity-50',
+                !isAdmin && row.isPast && !isGraceDay(row) ? 'bg-amber-600 hover:bg-amber-700' : 'bg-brand-600 hover:bg-brand-700'
+              )}
+              title={!isAdmin && row.isPast && !isGraceDay(row) ? 'Complete past task (recorded as late)' : 'Mark task complete on time'}
+            >
+              {row.isPast ? ((isAdmin || isGraceDay(row)) ? 'Mark Complete (On Time)' : 'Mark Complete (Late)') : 'Mark Complete'}
+            </button>
+          )}
+          {!row.dead && row.completed && (
+            <span className={cn(
+              'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium',
+              (row as any).isOnTime === false || ((row as any).isPast && (row as any).isOnTime !== true && row.completedAt && (row as any).dueDate && row.completedAt.slice(0, 10) > (row as any).dueDate.slice(0, 10))
+                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                : 'border-green-200 bg-green-50 text-green-700'
+            )}>
+              <CheckCircle2 size={14} />
+              {(row as any).isOnTime === false ? 'Completed (Late)' : 'Completed'}
+            </span>
+          )}
+          {!row.dead && !row.completed && !row.canComplete && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm text-gray-500"
+            >
+              {(row as any).isFuture ? 'Upcoming' : row.userName}
+            </span>
+          )}
+          {row.completed && !row.dead && row.canUncomplete && (
+            <button
+              type="button"
+              onClick={() => onUncomplete(row)}
+              disabled={isTicking}
+              title="Undo accidental complete"
+              className="inline-flex items-center justify-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+            >
+              {isTicking ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onToggleRemark(row.id)}
+            className="btn-secondary px-3 py-2"
+            title="Add remark"
+          >
+            <MessageSquare size={15} />
+            Remark
+          </button>
+          {isAdmin && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={event => {
+                  if (isMenuOpen) {
+                    onCloseMenu();
+                    return;
+                  }
+                  onToggleMenu(row, event.currentTarget.getBoundingClientRect());
+                }}
+                disabled={isTicking}
+                className="btn-secondary px-2.5 py-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition"
+                title="More options"
+              >
+                <MoreVertical size={15} />
+              </button>
+              {isMenuOpen && menuPos && createPortal(
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={onCloseMenu}
+                  />
+                  <div
+                    className="fixed z-30 w-44 rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+                    style={{ top: menuPos.top, right: menuPos.right }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onEditDescription(row)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-600 transition"
+                    >
+                      <Pencil size={14} className="text-gray-400" />
+                      Edit description
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onShiftTask(row)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-600 transition"
+                    >
+                      <ArrowRightLeft size={14} className="text-gray-400" />
+                      Shift task
+                    </button>
+                  </div>
+                </>,
+                document.body
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {isRemarkOpen && (
+        <div className="rounded-md border border-gray-200 bg-white p-3">
+          <label className="label">New remark</label>
+          <textarea
+            value={remarkValue}
+            onChange={event => onRemarkChange(event.target.value)}
+            placeholder="Explain what is blocked or add an update..."
+            className="input h-20 resize-none"
+            maxLength={1000}
+          />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={() => onSubmitRemark(row)} disabled={isTicking} className="btn-secondary py-2">
+              <MessageSquare size={14} /> Add remark
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
 
 type ChecklistCacheEntry = {
   rows: ChecklistRow[];
@@ -268,6 +502,52 @@ export default function ChecklistClient({
   const selectablePageRows = useMemo(() => visiblePageRows.filter(canSelectRow), [visiblePageRows, isAdmin, today]);
   const selectedVisibleCount = useMemo(() => visibleRows.filter(row => selectedRowIds.has(row.id)).length, [visibleRows, selectedRowIds]);
   const completedCount = useMemo(() => visibleRows.filter(row => row.completed).length, [visibleRows]);
+
+  // Stable callback identities for ChecklistRowItem (see definition above) so React.memo
+  // can skip re-rendering rows unaffected by a given state change. tick/uncomplete/submitAction
+  // close over a lot of component state, so route through a ref that always holds the latest
+  // versions instead of re-deriving dependency arrays by hand.
+  const latestRowHandlers = useRef({ tick, uncomplete, submitAction });
+  latestRowHandlers.current = { tick, uncomplete, submitAction };
+  const stableTick = useCallback((row: ChecklistRow) => { void latestRowHandlers.current.tick(row); }, []);
+  const stableUncomplete = useCallback((row: ChecklistRow) => { void latestRowHandlers.current.uncomplete(row); }, []);
+  const stableSubmitRemark = useCallback((row: ChecklistRow) => { void latestRowHandlers.current.submitAction(row, 'remark'); }, []);
+
+  const openMenuRowIdRef = useRef(openMenuRowId);
+  openMenuRowIdRef.current = openMenuRowId;
+  const stableToggleRowMenu = useCallback((row: ChecklistRow, rect: DOMRect) => {
+    if (openMenuRowIdRef.current === row.id) {
+      setOpenMenuRowId(null);
+      setOpenMenuPos(null);
+      return;
+    }
+    setOpenMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+    setOpenMenuRowId(row.id);
+  }, []);
+  const closeRowMenu = useCallback(() => { setOpenMenuRowId(null); setOpenMenuPos(null); }, []);
+  const toggleRowSelection = useCallback((rowId: string) => {
+    setSelectedRowIds(prev => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId); else next.add(rowId);
+      return next;
+    });
+  }, []);
+  const toggleRemarkRow = useCallback((rowId: string) => {
+    setActiveRemarkRow(prev => (prev === rowId ? null : rowId));
+    setRemark('');
+  }, []);
+  const openEditDescription = useCallback((row: ChecklistRow) => {
+    setOpenMenuRowId(null);
+    setOpenMenuPos(null);
+    setEditDescTarget(row);
+    setEditDescValue(row.description || row.title || '');
+  }, []);
+  const openShiftTask = useCallback((row: ChecklistRow) => {
+    setOpenMenuRowId(null);
+    setOpenMenuPos(null);
+    setShiftTarget(row);
+    setShiftTargetUid('');
+  }, []);
 
   useEffect(() => {
     if (loading || selectedTaskFocused.current || !targetTaskId ||
@@ -1453,229 +1733,30 @@ export default function ChecklistClient({
             </div>
             <div className="divide-y divide-gray-50">
             {visibleRows.map(row => (
-              <div
+              <ChecklistRowItem
                 key={row.id}
-                ref={targetTaskId && row.taskId.toLowerCase() === targetTaskId.toLowerCase() ? selectedTaskRow : undefined}
-                tabIndex={targetTaskId && row.taskId.toLowerCase() === targetTaskId.toLowerCase() ? -1 : undefined}
-                className={cn('flex flex-col gap-3 px-5 py-4', row.dead && 'bg-red-50',
-                  targetTaskId && row.taskId.toLowerCase() === targetTaskId.toLowerCase() && 'bg-brand-50 ring-2 ring-inset ring-brand-400')}
-              >
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    {canSelectRow(row) && (
-                      <div className="pt-0.5 shrink-0" onClick={e => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedRowIds.has(row.id)}
-                          onChange={() => {
-                            setSelectedRowIds(prev => {
-                              const next = new Set(prev);
-                              if (next.has(row.id)) next.delete(row.id);
-                              else next.add(row.id);
-                              return next;
-                            });
-                          }}
-                          className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
-                          title="Select task"
-                        />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-brand-600">{row.taskId}</span>
-                      {targetTaskId && row.taskId.toLowerCase() === targetTaskId.toLowerCase() &&
-                        <span className="rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-semibold text-white">Selected task</span>}
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">{row.label}</span>
-                      <span className={cn(
-                        'badge text-[10px]',
-                        (row.completed || row.status === 'Verified') ? 'bg-green-100 text-green-700' :
-                          row.dead ? 'bg-red-600 text-white' :
-                            'bg-amber-100 text-amber-700'
-                      )}>
-                        {row.status === 'Verified' ? 'Completed' : row.status}
-                      </span>
-                      {row.mine && <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-700">Mine</span>}
-                      {row.isPast && !row.completed && !row.dead && (
-                        <span className="rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600">Past</span>
-                      )}
-                      {(row as any).isFuture && (
-                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-600">Upcoming</span>
-                      )}
-                    </div>
-                    <p className="text-sm font-semibold text-gray-900">{row.description}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-gray-400">
-                      <span>Period: {row.periodKey}</span>
-                      <span>Due: {formatDate(row.dueDate)}</span>
-                      <span>{row.userName}{row.department ? ` · ${row.department}` : ''}</span>
-                      {(row.completed || row.status === 'Verified') && row.completedAt && (
-                        <span>Done: {formatIndiaDateTime(row.completedAt)}</span>
-                      )}
-                    </div>
-                    {row.remark && (
-                      <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2">
-                        <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">
-                          Remarks {row.remarkBy ? `• ${row.remarkBy}` : ''}{row.remarkAt ? ` • ${formatIndiaDateTime(row.remarkAt)}` : ''}
-                        </p>
-                        <p className="whitespace-pre-line text-xs text-gray-700">{row.remark}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* Standalone completion indicator always visible */}
-                    <span
-                      title={row.completed ? 'Completed' : 'Not yet completed'}
-                      className={cn(
-                        'flex items-center justify-center rounded-full',
-                        row.completed ? 'text-green-500' : 'text-gray-300'
-                      )}
-                    >
-                      {ticking === row.id
-                        ? <Loader2 size={22} className="animate-spin text-brand-400" />
-                        : row.completed
-                        ? <CheckCircle2 size={22} />
-                        : <Circle size={22} />}
-                    </span>
-                    {!row.dead && !row.completed && (row.canComplete || isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => tick(row)}
-                        disabled={ticking === row.id}
-                        className={cn(
-                          'inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white cursor-pointer transition-colors disabled:opacity-50',
-                          !isAdmin && row.isPast && !isGraceDay(row) ? 'bg-amber-600 hover:bg-amber-700' : 'bg-brand-600 hover:bg-brand-700'
-                        )}
-                        title={!isAdmin && row.isPast && !isGraceDay(row) ? 'Complete past task (recorded as late)' : 'Mark task complete on time'}
-                      >
-                        {row.isPast ? ((isAdmin || isGraceDay(row)) ? 'Mark Complete (On Time)' : 'Mark Complete (Late)') : 'Mark Complete'}
-                      </button>
-                    )}
-                    {!row.dead && row.completed && (
-                      <span className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium',
-                        (row as any).isOnTime === false || ((row as any).isPast && (row as any).isOnTime !== true && row.completedAt && (row as any).dueDate && row.completedAt.slice(0, 10) > (row as any).dueDate.slice(0, 10))
-                          ? 'border-amber-200 bg-amber-50 text-amber-800'
-                          : 'border-green-200 bg-green-50 text-green-700'
-                      )}>
-                        <CheckCircle2 size={14} />
-                        {(row as any).isOnTime === false ? 'Completed (Late)' : 'Completed'}
-                      </span>
-                    )}
-                    {!row.dead && !row.completed && !row.canComplete && (
-                      <span
-                        className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm text-gray-500"
-                      >
-                        {(row as any).isFuture ? 'Upcoming' : row.userName}
-                      </span>
-                    )}
-                    {row.completed && !row.dead && row.canUncomplete && (
-                      <button
-                        type="button"
-                        onClick={() => uncomplete(row)}
-                        disabled={ticking === row.id}
-                        title="Undo accidental complete"
-                        className="inline-flex items-center justify-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-                      >
-                        {ticking === row.id ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
-                        Undo
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveRemarkRow(activeRemarkRow === row.id ? null : row.id);
-                        setRemark('');
-                      }}
-                      className="btn-secondary px-3 py-2"
-                      title="Add remark"
-                    >
-                      <MessageSquare size={15} />
-                      Remark
-                    </button>
-                    {isAdmin && (
-                      <div className="relative">
-                        <button
-                          type="button"
-                          onClick={event => {
-                            if (openMenuRowId === row.id) {
-                              setOpenMenuRowId(null);
-                              setOpenMenuPos(null);
-                              return;
-                            }
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            setOpenMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
-                            setOpenMenuRowId(row.id);
-                          }}
-                          disabled={ticking === row.id}
-                          className="btn-secondary px-2.5 py-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition"
-                          title="More options"
-                        >
-                          <MoreVertical size={15} />
-                        </button>
-                        {openMenuRowId === row.id && openMenuPos && createPortal(
-                          <>
-                            <div
-                              className="fixed inset-0 z-20"
-                              onClick={() => { setOpenMenuRowId(null); setOpenMenuPos(null); }}
-                            />
-                            <div
-                              className="fixed z-30 w-44 rounded-md border border-gray-200 bg-white py-1 shadow-lg"
-                              style={{ top: openMenuPos.top, right: openMenuPos.right }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuRowId(null);
-                                  setOpenMenuPos(null);
-                                  setEditDescTarget(row);
-                                  setEditDescValue(row.description || row.title || '');
-                                }}
-                                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-600 transition"
-                              >
-                                <Pencil size={14} className="text-gray-400" />
-                                Edit description
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuRowId(null);
-                                  setOpenMenuPos(null);
-                                  setShiftTarget(row);
-                                  setShiftTargetUid('');
-                                }}
-                                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-600 transition"
-                              >
-                                <ArrowRightLeft size={14} className="text-gray-400" />
-                                Shift task
-                              </button>
-                            </div>
-                          </>,
-                          document.body
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {activeRemarkRow === row.id && (
-                  <div className="rounded-md border border-gray-200 bg-white p-3">
-                    <label className="label">New remark</label>
-                    <textarea
-                      value={remark}
-                      onChange={event => setRemark(event.target.value)}
-                      placeholder="Explain what is blocked or add an update..."
-                      className="input h-20 resize-none"
-                      maxLength={1000}
-                    />
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button type="button" onClick={() => submitAction(row, 'remark')} disabled={ticking === row.id} className="btn-secondary py-2">
-                        <MessageSquare size={14} /> Add remark
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+                row={row}
+                isAdmin={isAdmin}
+                isTargetRow={Boolean(targetTaskId && row.taskId.toLowerCase() === targetTaskId.toLowerCase())}
+                targetRowRef={selectedTaskRow}
+                isSelectable={canSelectRow(row)}
+                isSelected={selectedRowIds.has(row.id)}
+                onToggleSelect={toggleRowSelection}
+                isTicking={ticking === row.id}
+                onTick={stableTick}
+                onUncomplete={stableUncomplete}
+                isRemarkOpen={activeRemarkRow === row.id}
+                remarkValue={activeRemarkRow === row.id ? remark : ''}
+                onRemarkChange={setRemark}
+                onToggleRemark={toggleRemarkRow}
+                onSubmitRemark={stableSubmitRemark}
+                isMenuOpen={openMenuRowId === row.id}
+                menuPos={openMenuRowId === row.id ? openMenuPos : null}
+                onToggleMenu={stableToggleRowMenu}
+                onCloseMenu={closeRowMenu}
+                onEditDescription={openEditDescription}
+                onShiftTask={openShiftTask}
+              />
             ))}
           </div>
           </div>
