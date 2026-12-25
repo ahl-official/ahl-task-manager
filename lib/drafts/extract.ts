@@ -20,7 +20,7 @@ export async function extractDrafts(
         messages: [
           {
             role: 'system',
-            content: 'You turn a manager\'s spoken instructions (English, Hindi or a mix) into a list of tasks. Reply with a JSON array only.',
+            content: 'You turn a manager\'s spoken instructions (English, Hindi, Marathi or a mix of them) into a list of tasks. Reply with a JSON array only.',
           },
           {
             role: 'user',

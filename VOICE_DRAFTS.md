@@ -1,7 +1,8 @@
 # Voice Drafts
 
-An admin records instructions; the app turns them into draft tasks. Nothing is assigned
-or sent on WhatsApp until a draft is approved.
+An admin records instructions; the app turns them into draft tasks. Drafts appear only in
+the admin panel, where any admin can check and approve them. Nothing is assigned or sent
+on WhatsApp until then.
 
 Flow: `/record` → `POST /api/drafts` (AssemblyAI transcription, then task extraction) →
 `/admin/drafts` → Approve → the normal `POST /api/tasks`.

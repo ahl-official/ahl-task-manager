@@ -1,5 +1,5 @@
-// Voice draft tasks: tasks pulled out of a recording, waiting for the recorder to
-// review them. Its own table, never tasks_current, so a draft can't notify anyone or
+// Voice draft tasks: tasks pulled out of a recording, waiting for an admin to
+// review them (the web app lets only admins in). Its own table, never tasks_current, so a draft can't notify anyone or
 // affect scores/MIS until it is approved through the normal task-creation route.
 const json = (data, init = {}) => new Response(JSON.stringify(data), { ...init, headers: { 'content-type': 'application/json; charset=utf-8', ...(init.headers || {}) } });
 const nowIso = () => new Date().toISOString();
@@ -44,7 +44,7 @@ async function ensureDraftsTable(env) {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`).run();
-  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_voice_drafts_owner ON voice_drafts(created_by, status, created_at DESC)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_voice_drafts_status ON voice_drafts(status, created_at DESC)`).run();
   tableReady = true;
 }
 
@@ -73,11 +73,9 @@ export async function routeDrafts(req, env, url) {
   await ensureDraftsTable(env);
 
   if (url.pathname === '/drafts' && req.method === 'GET') {
-    const createdBy = url.searchParams.get('createdBy');
-    if (!createdBy) return json({ success: false, error: 'createdBy is required' }, { status: 400 });
     const rows = await env.DB.prepare(
-      `SELECT * FROM voice_drafts WHERE created_by = ? AND status IN ('draft','creating') ORDER BY created_at DESC, position ASC LIMIT 200`,
-    ).bind(createdBy).all();
+      `SELECT * FROM voice_drafts WHERE status IN ('draft','creating') ORDER BY created_at DESC, position ASC LIMIT 200`,
+    ).all();
     return json({ success: true, data: (rows.results || []).map(draftFromRow) });
   }
 
@@ -102,8 +100,7 @@ export async function routeDrafts(req, env, url) {
   if (req.method === 'PATCH') {
     const id = decodeURIComponent(url.pathname.slice('/drafts/'.length));
     const data = await req.json().catch(() => ({}));
-    if (!data.createdBy) return json({ success: false, error: 'createdBy is required' }, { status: 400 });
-    const row = await env.DB.prepare('SELECT * FROM voice_drafts WHERE id = ? AND created_by = ?').bind(id, data.createdBy).first();
+    const row = await env.DB.prepare('SELECT * FROM voice_drafts WHERE id = ?').bind(id).first();
     if (!row) return json({ success: false, error: 'Draft not found' }, { status: 404 });
 
     const sets = [];

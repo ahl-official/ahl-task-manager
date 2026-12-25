@@ -12,6 +12,10 @@ export const maxDuration = 60;
 // Vercel rejects request bodies above 4.5 MB.
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 
+// One recording can mix English, Hindi and Marathi. This model switches between them;
+// plain language detection would transcribe everything as a single language.
+const MIXED_SPEECH = { speech_models: ['assemblyai-stt-3-7'], language_codes: ['en', 'hi', 'mr'] };
+
 const fail = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
 
 export async function GET() {
@@ -20,7 +24,7 @@ export async function GET() {
   if (session.role !== 'admin') return fail('Voice drafts are for admins only', 403);
 
   try {
-    const drafts = await cfApi(`/drafts?createdBy=${encodeURIComponent(session.uid)}`);
+    const drafts = await cfApi('/drafts');
     return NextResponse.json({ success: true, data: drafts });
   } catch (err: any) {
     console.error('GET /api/drafts error', err);
@@ -43,7 +47,7 @@ export async function POST(req: NextRequest) {
     const users = await adminGetAllUsers();
     const team = users.filter(user => user.isActive !== false).map(user => ({ uid: user.uid, name: user.name }));
 
-    const transcript = await transcribeAudio(audio);
+    const transcript = await transcribeAudio(audio, MIXED_SPEECH);
     if (!transcript.text) return fail('No speech was detected in the recording', 400);
 
     const drafts = await extractDrafts(transcript, team, session.uid);

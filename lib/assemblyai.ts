@@ -34,7 +34,10 @@ export async function assemblyFetch(url: string, init: RequestInit) {
   return body;
 }
 
-export async function transcribeAudio(audio: File) {
+export async function transcribeAudio(
+  audio: File,
+  language: Record<string, unknown> = { language_detection: true },
+) {
   const audioBuffer = await audio.arrayBuffer();
 
   const upload = await assemblyFetch(`${ASSEMBLYAI_API_URL}/v2/upload`, {
@@ -48,7 +51,7 @@ export async function transcribeAudio(audio: File) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       audio_url: upload.upload_url,
-      language_detection: true,
+      ...language,
       punctuate: true,
       format_text: true,
     }),
