@@ -563,6 +563,22 @@ export default function ScoresClient({
     return indiaDayOffset(todayKey, dueKey) < 0;
   }
 
+  // Mirrors the Worker's delegation scoring: a completed task is "late" when it finished
+  // after its final (delayed, else original) due date — the same cases that pull a
+  // delegation bucket's onTime below its done count. isTaskOverdue alone only catches
+  // work that's still not done; this also catches work that WAS done, just late.
+  function isTaskLateOrOverdue(task: TaskSerialized): boolean {
+    if (isTaskOverdue(task)) return true;
+    const isDone = ['Completed', 'Verified', 'Shifted (Completed)', 'Shifted (Verified)'].includes(task.status);
+    if (!isDone || !task.completedAt) return false;
+    const finalDateRaw = task.delayedDate || task.endDate;
+    if (!finalDateRaw) return false;
+    const finalKey = indiaDateKey(finalDateRaw);
+    const completedKey = indiaDateKey(task.completedAt);
+    if (!finalKey || !completedKey) return false;
+    return completedKey > finalKey;
+  }
+
   function userTasks(uid: string, nextFilter: TaskFilter = filter) {
     const rows = filteredTaskItems.filter(task => task.assignedTo === uid);
     if (nextFilter === 'all') return rows;
@@ -1232,8 +1248,10 @@ export default function ScoresClient({
                     pdfGapPercent: mis.gapPercent,
                     pdfGapLabel: mis.gapLabel,
                   };
-                  const lateTasks = userTasks(selectedUser, 'Overdue');
-                  const lateCount = countsForUser(selectedUser).overdue;
+                  // "Late One Time tasks" in the MIS report should match what pulled the
+                  // Delegation on-time count down — late-but-done work, not just not-done work.
+                  const lateTasks = userTasks(selectedUser, 'all').filter(isTaskLateOrOverdue);
+                  const lateCount = lateTasks.length;
                   return (
                     <div className="space-y-4">
                       <MisDashboard
