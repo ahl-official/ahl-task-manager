@@ -97,7 +97,12 @@ export default function IdeasClient({
   const [deadRemarkInput, setDeadRemarkInput] = useState('');
   const [savingDeadRequest, setSavingDeadRequest] = useState(false);
   const [decidingIdeaId, setDecidingIdeaId] = useState<string | null>(null);
+  const [expandedPeopleIds, setExpandedPeopleIds] = useState<Record<string, boolean>>({});
   const isIntern = role === 'intern';
+
+  function togglePeopleExpanded(ideaId: string) {
+    setExpandedPeopleIds(current => ({ ...current, [ideaId]: !current[ideaId] }));
+  }
 
   async function load() {
     setLoading(true);
@@ -553,8 +558,8 @@ export default function IdeasClient({
         </div>
       ) : (
         <>
-          {/* Mobile Card View */}
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {/* Card View */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {rows.map(idea => {
               const anyTaskCreated = idea.people.some(p => p.taskCreated);
               const taskText = ideaTaskDescription(idea.content, idea.people);
@@ -563,6 +568,8 @@ export default function IdeasClient({
                 return person && !person.taskCreated && canCreateTaskFor(person);
               });
               const available = idea.people.filter(person => !person.taskCreated && canCreateTaskFor(person)).length;
+              // Selecting someone implies the full detail is open, so the checkbox stays visible.
+              const peopleExpanded = Boolean(expandedPeopleIds[idea.id]) || selected.length > 0;
               return (
                 <div key={idea.id} className="card flex h-full flex-col gap-3 border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5">
                   <div className="flex items-center justify-between gap-2">
@@ -591,11 +598,35 @@ export default function IdeasClient({
 
                   <div className="border-t border-gray-100 pt-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">People and tasks</p>
+                      <button
+                        type="button"
+                        onClick={() => togglePeopleExpanded(idea.id)}
+                        disabled={selected.length > 0}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700 disabled:cursor-default"
+                      >
+                        People and tasks {idea.people.length > 0 && `(${idea.people.length})`}
+                        {idea.people.length > 0 && <ChevronDown size={12} className={cn('transition-transform', peopleExpanded && 'rotate-180')} />}
+                      </button>
                       {idea.status === 'Open' && available > 0 && <span className="text-[11px] text-gray-500">Choose one or more people</span>}
                     </div>
                     {idea.people.length === 0 ? (
                       <span className="inline-block text-xs text-gray-400">Unassigned</span>
+                    ) : !peopleExpanded ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {idea.people.map((p, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => togglePeopleExpanded(idea.id)}
+                            className={cn(
+                              'rounded-full border px-2.5 py-1 text-[11px] font-medium',
+                              p.taskCreated ? 'border-green-200 bg-green-50 text-green-800' : 'border-gray-200 bg-gray-50 text-gray-700',
+                            )}
+                          >
+                            {p.name || (p.wa ? `Unassigned (${p.wa})` : 'Unassigned')}
+                          </button>
+                        ))}
+                      </div>
                     ) : (
                       <div className="space-y-2">
                         {idea.people.map((p, idx) => (
