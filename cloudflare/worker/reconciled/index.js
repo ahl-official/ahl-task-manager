@@ -696,13 +696,15 @@ function misWeekForDate(value) {
   return { ...week, isCurrent: week.weekStart === current.weekStart };
 }
 function taskMisDate(row) {
-  return row && (row.delayed_date || row.end_date || row.start_date || row.completed_at);
+  // start_date only records when the assignee began work, not a due date — it must
+  // never stand in for a missing deadline when deciding which MIS week a task belongs to.
+  return row && (row.delayed_date || row.end_date);
 }
 async function refreshDelegationMisSnapshot(env, uid, targetWeek) {
   if (!uid) return;
   try {
     const week = targetWeek || currentMisWeekPeriod();
-    const final = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,''),NULLIF(t.start_date,''),NULLIF(t.completed_at,'')),'+5 hours','+30 minutes')";
+    const final = "date(COALESCE(NULLIF(t.delayed_date,''),NULLIF(t.end_date,'')),'+5 hours','+30 minutes')";
     const completedIst = "date(NULLIF(t.completed_at,''),'+5 hours','+30 minutes')";
     // A revised (delayed_date) due date takes priority — a task delivered on or before
     // its latest approved due date is on time, even if that date was extended at some point.
@@ -1404,6 +1406,20 @@ async function routeScores(req, env, url) {
     const monthKey = url.searchParams.get("month") || new Date().toISOString().slice(0, 7);
     await evaluateHrSlaPenalties(env).catch(() => {});
     const penaltyMap = await getHrPenaltySummaryMap(env, monthKey).catch(() => new Map());
+    // late_count only increments when a task is completed past its due date. A task
+    // that's still open and already past its due date (delayed_date, else end_date)
+    // is just as late — this adds it to the displayed count without persisting it,
+    // since it must drop back out the moment the task is completed or re-dated.
+    const stillOverdueMap = await env.DB.prepare(
+      `SELECT assigned_to AS uid, COUNT(*) AS n FROM tasks_current
+       WHERE status IN ('Pending Accept','In Progress','Delay Requested','Overdue')
+         AND LOWER(COALESCE(category,'')) NOT IN ('daily','weekly','monthly')
+         AND COALESCE(NULLIF(delayed_date,''), NULLIF(end_date,'')) IS NOT NULL
+         AND date(COALESCE(NULLIF(delayed_date,''), NULLIF(end_date,'')),'+5 hours','+30 minutes') < date('now','+5 hours','+30 minutes')
+       GROUP BY assigned_to`
+    ).all()
+      .then((res) => new Map((res.results || []).map((r) => [r.uid, Number(r.n) || 0])))
+      .catch(() => new Map());
     const enrichScore = (row) => {
       const base = scoreFromRow(row);
       const pen = penaltyMap.get(base.uid);
@@ -1411,6 +1427,7 @@ async function routeScores(req, env, url) {
       const penaltyPoints = pen ? pen.penaltyPoints : 0;
       return {
         ...base,
+        lateCount: base.lateCount + (stillOverdueMap.get(base.uid) || 0),
         helpDeskOverdueCount: overdueCount,
         helpDeskPenaltyPoints: penaltyPoints,
         adjustedScore: Math.max(0, (base.monthlyScore || 0) - penaltyPoints),
@@ -2189,6 +2206,40 @@ async function routeMis(req, env, url) {
       await env.DB.batch(statements.slice(i, i + 50));
     }
     return json({ success: true, data: { written: statements.length } });
+  }
+  // One-off maintenance: re-runs the now-fixed delegation formula (due date only,
+  // never start_date) over every stored weekly snapshot. refreshDelegationMisSnapshot
+  // already no-ops when a recomputed bucket matches what's stored, so this is safe to
+  // call repeatedly and only ever rewrites rows the old start_date fallback got wrong.
+  if (url.pathname === "/mis/delegation/recompute-all" && req.method === "POST") {
+    const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 150), 1), 300);
+    const totalRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM mis_weekly WHERE uid IS NOT NULL AND uid != ''").first();
+    const total = Number(totalRow?.n || 0);
+    const rows = await env.DB.prepare(
+      "SELECT id, uid, name, week_key, week_start, week_end, week_number, month_name, year, delegation_json FROM mis_weekly WHERE uid IS NOT NULL AND uid != '' ORDER BY id LIMIT ? OFFSET ?"
+    ).bind(limit, offset).all();
+    const before = new Map((rows.results || []).map((r) => [r.id, r.delegation_json]));
+    const current = currentMisWeekPeriod();
+    for (const r of rows.results || []) {
+      const targetWeek = {
+        weekKey: r.week_key, weekStart: r.week_start, weekEnd: r.week_end,
+        weekNumber: r.week_number, monthName: r.month_name, year: r.year,
+        isCurrent: r.week_start === current.weekStart,
+      };
+      await refreshDelegationMisSnapshot(env, r.uid, targetWeek);
+    }
+    const ids = (rows.results || []).map((r) => r.id);
+    const after = ids.length
+      ? await env.DB.prepare(
+          "SELECT id, uid, name, week_key, delegation_json FROM mis_weekly WHERE id IN (" + ids.map(() => "?").join(",") + ")"
+        ).bind(...ids).all().catch(() => ({ results: [] }))
+      : { results: [] };
+    const changed = (after.results || [])
+      .filter((r) => r.delegation_json !== before.get(r.id))
+      .map((r) => ({ id: r.id, uid: r.uid, name: r.name, weekKey: r.week_key, before: before.get(r.id), after: r.delegation_json }));
+    const nextOffset = offset + (rows.results || []).length;
+    return json({ success: true, data: { total, checked: (rows.results || []).length, offset, nextOffset, done: nextOffset >= total, changed: changed.length, rows: changed } });
   }
   return null;
 }
