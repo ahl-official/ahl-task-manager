@@ -225,7 +225,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
   const showLimitNotice = isReadLimit || users.length === 0;
 
   return (
-    <form onSubmit={handleSubmit} className="card p-6 space-y-5">
+    <form onSubmit={handleSubmit} className="card p-4 sm:p-6 space-y-4 sm:space-y-5 max-sm:[&_.input]:text-base">
       {/* Read Limit Notice inside Create Task form */}
       {showLimitNotice && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-3 shadow-xs">
@@ -256,7 +256,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
         />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         {/* Assigned To */}
         <div>
           <label className="label">Assign To *</label>
@@ -354,7 +354,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className={cn('label', isRecurring && 'text-gray-400')}>
             Start Date {isRecurring && <span className="text-[11px] font-normal text-gray-400">(Auto-locked for recurring)</span>}
           </label>
@@ -368,7 +368,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
           />
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="label">
             Due Date {isRecurring && <span className="text-[11px] font-normal text-brand-600">(Plans recurrence schedule)</span>}
           </label>
@@ -382,7 +382,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
           />
         </div>
 
-        <div className="col-span-2 rounded-xl bg-blue-50 px-3 py-2 text-xs text-blue-700">
+        <div className="sm:col-span-2 rounded-xl bg-blue-50 px-3 py-2 text-xs text-blue-700">
           {form.category === 'Daily'
             ? `📌 Daily Task: Starts on the chosen Due Date (default: today ${indiaTodayKey()}) and appends daily checklist rows on that date and onwards.`
             : form.category === 'Weekly'
@@ -395,7 +395,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
 
       {/* Notes */}
       <div>
-        <div className="mb-1 flex items-center justify-between gap-3">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label className="label mb-0">Notes (optional)</label>
           <div className="flex items-center gap-2">
             {voiceLoading && (
@@ -438,11 +438,11 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
       </div>
 
       {/* Submit */}
-      <div className="flex gap-3 pt-1">
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-col gap-2 rounded-b-2xl border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:gap-3 sm:border-0 sm:bg-transparent sm:p-0 sm:pt-1">
         <button
           type="submit"
           disabled={loading || (!form.assignedTo && assignableUsers.length === 0)}
-          className="btn-primary"
+          className="btn-primary justify-center max-sm:py-3"
         >
           {loading && <Loader2 size={15} className="animate-spin" />}
           {loading ? 'Creating…' : 'Create Task'}
@@ -450,7 +450,7 @@ export default function CreateTaskForm({ users, currentUser, redirectTo, isReadL
         <button
           type="button"
           onClick={() => router.back()}
-          className="btn-secondary"
+          className="btn-secondary justify-center max-sm:py-3"
         >
           Cancel
         </button>
