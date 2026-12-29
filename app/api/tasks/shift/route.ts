@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
-import { adminGetTask, generateTaskId, serializeTask } from '@/lib/firebase/tasks';
+import { adminGetTask, serializeTask } from '@/lib/firebase/tasks';
 import { adminGetUserByUid } from '@/lib/firebase/users';
 import { adminDb } from '@/lib/firebase/admin';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -35,10 +35,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Only One Time tasks can be shifted. Recurring tasks cannot be shifted.' }, { status: 400 });
     }
 
-    if (task.isShifted || task.childTaskId || task.parentTaskId || task.status.startsWith('Shifted')) {
-      return NextResponse.json({ success: false, error: 'This task has already been shifted (maximum 1 shift allowed)' }, { status: 400 });
-    }
-
     if (session.role !== 'admin' && task.assignedTo !== session.uid) {
       return NextResponse.json({ success: false, error: 'You can only shift tasks assigned to you' }, { status: 403 });
     }
@@ -52,78 +48,51 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Cannot shift task to the current assignee' }, { status: 400 });
     }
 
+    // A shift now fully reassigns the task in place — same task ID, new assignee — rather
+    // than creating a linked child and leaving a "Shifted (...)" parent behind. The old
+    // assignee loses the task outright and it stops counting toward their MIS immediately.
+    // Shifting the same task again later is allowed; there's no parent/child chain to bound.
     if (hasCloudflareApi()) {
-      const result = await cfApi<{parentTask:any;childTask:any}>('/tasks/shift', {
-        method:'POST',body:JSON.stringify({taskId:task.taskId,targetUid:targetUser.uid,shiftNote,
-          actorUid:session.uid,actorName:session.name,actorRole:session.role,actorDepartment:session.department})
+      const result = await cfApi<{ task?: any; childTask?: any }>('/tasks/shift', {
+        method: 'POST', body: JSON.stringify({
+          taskId: task.taskId, targetUid: targetUser.uid, shiftNote,
+          actorUid: session.uid, actorName: session.name, actorRole: session.role, actorDepartment: session.department,
+        }),
       });
-      const child=cfTask(result.childTask)!,parent=cfTask(result.parentTask)!;
-      await adminLog('TASK_SHIFTED',task.taskId+' shifted to '+child.taskId,{taskId:task.taskId,uid:session.uid}).catch(()=>{});
-      if(targetUser.waNumber) await sendWhatsApp(targetUser.waNumber,msgTaskAssigned({taskId:child.taskId,description:child.description,priority:child.priority,endDate:child.endDate?.toDate().toISOString().slice(0,10)||'Pending',createdByName:session.name,datesRequired:!child.endDate,acceptanceRequired:child.status==='Pending Accept'}),child.taskId).catch(()=>{});
-      return NextResponse.json({success:true,data:{parentTask:serializeTask(parent),childTask:serializeTask(child)}});
+      // `childTask` is the pre-migration worker's response shape; accepted only so this route
+      // keeps working if it deploys before the worker does. Safe to drop once both are live.
+      const updated = cfTask(result.task ?? result.childTask)!;
+      await adminLog('TASK_SHIFTED', `${task.taskId} shifted to ${targetUser.name}`, { taskId: task.taskId, uid: session.uid }).catch(() => {});
+      if (targetUser.waNumber) await sendWhatsApp(targetUser.waNumber, msgTaskAssigned({ taskId: updated.taskId, description: updated.description, priority: updated.priority, endDate: updated.endDate?.toDate().toISOString().slice(0, 10) || 'Pending', createdByName: session.name, datesRequired: !updated.endDate, acceptanceRequired: false }), updated.taskId).catch(() => {});
+      return NextResponse.json({ success: true, data: { task: serializeTask(updated) } });
     }
-    const childTaskId = await generateTaskId();
+
     const cleanNote = String(shiftNote).trim();
-    const parentNotes = (task.notes||'')+'\n[Shifted by '+session.name+' to '+childTaskId+']: '+cleanNote;
-    const childNotes = (task.notes||'')+'\n[Shifted by '+session.name+' from '+task.taskId+' to '+childTaskId+']: '+cleanNote;
-    const childStatus = 'In Progress';
+    const newNotes = (task.notes || '') + '\n[Shifted by ' + session.name + ': ' + (task.assignedToName || task.assignedTo) + ' -> ' + targetUser.name + ']: ' + cleanNote;
     const now = Timestamp.now();
-    const childTaskData: Task = {
-      taskId: childTaskId,
-      description: task.description,
+    const updates: Partial<Task> = {
       assignedTo: targetUser.uid,
       assignedToName: targetUser.name,
       assignedToWa: targetUser.waNumber || '',
-      createdBy: session.uid,
-      createdByName: session.name,
-      handoffUid: task.handoffUid,
-      handoffName: task.handoffName,
-      handoffWa: task.handoffWa || '',
-      category: task.category,
-      priority: task.priority,
-      status: childStatus,
       department: targetUser.department || task.department,
-      startDate: task.startDate,
-      endDate: task.endDate,
-      delayedDate: task.delayedDate,
-      delayReason: task.delayReason,
+      status: 'In Progress',
       revisionStatus: 'none',
-      notes: childNotes,
-      acceptedAt: childStatus === 'In Progress' ? now : null,
-      completedAt: null,
-      verifiedAt: null,
-      createdAt: now,
+      notes: newNotes,
+      acceptedAt: now,
       updatedAt: now,
       isShifted: true,
-      parentTaskId: task.taskId,
       shiftedByUid: session.uid,
       shiftedByName: session.name,
       shiftedNote: cleanNote || undefined,
       shiftedAt: now,
     };
 
-    // Save child task and update parent task
-    const batch = adminDb.batch();
-    const childRef = adminDb.collection('tasks').doc(childTaskId);
-    const parentRef = adminDb.collection('tasks').doc(task.taskId);
+    await adminDb.collection('tasks').doc(task.taskId).update(updates);
 
-    batch.set(childRef, childTaskData);
-    batch.update(parentRef, {
-      status: `Shifted (${childStatus})`,
-      childTaskId,
-      shiftedToUid: targetUser.uid,
-      shiftedToName: targetUser.name,
-      shiftedNote: cleanNote || null,
-      shiftedAt: now,
-      updatedAt: now,
-    });
-
-    await batch.commit();
-
-    await adminLog('TASK_SHIFTED', `Task ${task.taskId} shifted to ${targetUser.name} (${childTaskId}) by ${session.name}`, {
+    await adminLog('TASK_SHIFTED', `Task ${task.taskId} shifted to ${targetUser.name} by ${session.name}`, {
       taskId: task.taskId,
       uid: session.uid,
-      meta: { childTaskId, targetUid: targetUser.uid },
+      meta: { targetUid: targetUser.uid },
     });
 
     // Send WhatsApp notification to target user
@@ -132,7 +101,7 @@ export async function POST(req: NextRequest) {
       await sendWhatsApp(
         targetUser.waNumber,
         msgTaskAssigned({
-          taskId: childTaskId,
+          taskId: task.taskId,
           description: task.description,
           priority: task.priority,
           endDate: dueText,
@@ -140,17 +109,14 @@ export async function POST(req: NextRequest) {
           datesRequired: !task.endDate,
           acceptanceRequired: false,
         }),
-        childTaskId,
+        task.taskId,
       ).catch(() => {});
     }
 
-    const updatedParent = await adminGetTask(task.taskId);
+    const updatedTask = await adminGetTask(task.taskId);
     return NextResponse.json({
       success: true,
-      data: {
-        parentTask: updatedParent ? serializeTask(updatedParent) : null,
-        childTask: serializeTask(childTaskData),
-      },
+      data: { task: updatedTask ? serializeTask(updatedTask) : null },
     });
   } catch (err: any) {
     console.error('POST /api/tasks/shift error', err);

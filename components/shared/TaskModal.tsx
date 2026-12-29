@@ -965,8 +965,8 @@ export default function TaskModal({ task, onClose, role, currentUid, onUpdate, o
           currentUser={currentUser ?? { uid: currentUid, name: '', role: userRole }}
           users={users}
           onClose={() => setShowShiftModal(false)}
-          onShifted={(updatedParent) => {
-            onUpdate(updatedParent);
+          onShifted={(updatedTask) => {
+            onUpdate(updatedTask);
             onClose();
           }}
         />

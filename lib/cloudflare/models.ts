@@ -46,7 +46,10 @@ export function cfTask(row: any): Task | null {
   try { shift = JSON.parse(notesStr.match(/\[AHL_SHIFT (\{[^\n]*\})\]/)?.[1] || '{}'); } catch {}
   parentTaskId = shift.parentTaskId || parentTaskId;
   childTaskId = shift.childTaskId || childTaskId;
-  const isShifted = Boolean(row.isShifted || row.is_shifted || parentTaskId || childTaskId || String(row.status || '').startsWith('Shifted'));
+  // A reassigned task no longer has a parent/child pair — it's the same row, so "shifted"
+  // is now also true whenever the note metadata itself records a shift (shiftedByUid),
+  // not just when a legacy parentTaskId/childTaskId/"Shifted (...)" status is present.
+  const isShifted = Boolean(row.isShifted || row.is_shifted || parentTaskId || childTaskId || shift.shiftedByUid || String(row.status || '').startsWith('Shifted'));
 
   return {
     ...row,
