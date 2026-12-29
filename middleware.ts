@@ -12,6 +12,7 @@ const SECRET_OR_ADMIN_API_PATHS = [
   '/api/reminders/daily-priority',
   '/api/reminders/high-priority',
   '/api/reminders/checklist',
+  '/api/tasks',
 ];
 const SECRET_OR_ADMIN_API_EXACT = ['/api/reminders'];
 
