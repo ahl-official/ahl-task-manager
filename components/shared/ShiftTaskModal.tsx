@@ -12,7 +12,7 @@ interface Props {
   currentUser?: { uid: string; name?: string; role?: string; department?: string };
   users?: { uid: string; name: string; department?: string; role: UserRole; isActive?: boolean }[];
   onClose: () => void;
-  onShifted: (updatedParent: TaskSerialized, childTask: TaskSerialized) => void;
+  onShifted: (updatedTask: TaskSerialized) => void;
 }
 
 export default function ShiftTaskModal({
@@ -74,8 +74,8 @@ export default function ShiftTaskModal({
       if (!data.success) throw new Error(data.error || 'Failed to shift task');
 
       toast.success(`Task ${task.taskId} shifted successfully!`);
-      if (data.data?.parentTask && data.data?.childTask) {
-        onShifted(data.data.parentTask, data.data.childTask);
+      if (data.data?.task) {
+        onShifted(data.data.task);
       }
       onClose();
     } catch (err: any) {
@@ -160,7 +160,7 @@ export default function ShiftTaskModal({
           </div>
 
           <div className="rounded-xl bg-purple-50/60 p-3 text-[11px] text-purple-800 border border-purple-100/60">
-            <strong>Note:</strong> This task will remain visible in your list with status <span className="font-semibold">Shifted</span>, and a new linked task will be created for the recipient.
+            <strong>Note:</strong> This task will move to the recipient entirely — it will no longer appear in your list or count toward your score, and keeps its current due date and history.
           </div>
 
           {/* Actions */}

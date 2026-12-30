@@ -126,7 +126,9 @@ export async function getFmsDetailedCounts(
   // Map of `${sId}:${catalogSheetName}` -> actual sheet title
   const validSheetMap = new Map<string, string>();
 
-  for (const [sId, stepsForSheet] of Array.from(stepsBySpreadsheet.entries())) {
+  // Read every spreadsheet's sheets concurrently instead of one at a time — each
+  // spreadsheet writes only its own `${sId}:...` keys, so there's no shared state to race.
+  await Promise.all(Array.from(stepsBySpreadsheet.entries()).map(async ([sId, stepsForSheet]) => {
     try {
       const availableSheets = await getSpreadsheetSheetTitles(sId);
       const catalogNames = Array.from(new Set(stepsForSheet.map(s => s.sheet)));
@@ -159,7 +161,7 @@ export async function getFmsDetailedCounts(
       if (options?.fresh) throw err;
       console.error(`Failed to batch read FMS sheets from spreadsheet ${sId}`, err);
     }
-  }
+  }));
 
   for (let i = 0; i < FMS_STEP_CATALOG.length; i++) {
     const step = FMS_STEP_CATALOG[i];

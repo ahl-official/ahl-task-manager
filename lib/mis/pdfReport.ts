@@ -391,6 +391,7 @@ export async function buildWeeklyMisPdfAsync(
   const pinkFms = rgb(0.90, 0.52, 0.71);           // #E685B5
   const pinkLight = rgb(0.95, 0.72, 0.84);          // #F3B7D6
   const redScoreBg = rgb(0.90, 0.05, 0.08);        // #E50914 Red
+  const greenScoreBg = rgb(0.06, 0.55, 0.27);      // #0F8C45 Green — gap >= 0 (on or ahead of target)
   const white = rgb(1, 1, 1);
   const black = rgb(0, 0, 0);
   const grayBorder = rgb(0.35, 0.35, 0.35);
@@ -546,17 +547,22 @@ export async function buildWeeklyMisPdfAsync(
     });
   });
 
-  // Draw Big Red MIS Score Box on Top Right
+  // MIS Score Box on Top Right — green when the gap is 0 or positive (on/ahead of target),
+  // red only for an actual shortfall. A gap of 0.00% means planned === done, i.e. a perfect
+  // score, so it must never render as red.
   const rightBoxX = startX + leftTableWidth;
   const topScoreRowH = 22;
 
-  // Red Header
+  const displayScore = gapPercent(creditedDone(totalDone, totalOnTime), totalPlanned) ?? score.gapPercent;
+  const scoreBoxColor = displayScore != null && displayScore >= 0 ? greenScoreBg : redScoreBg;
+
+  // Header
   page.drawRectangle({
     x: rightBoxX,
     y: startY - topScoreRowH,
     width: rightBoxWidth,
     height: topScoreRowH,
-    color: redScoreBg,
+    color: scoreBoxColor,
     borderColor: grayBorder,
     borderWidth: 1,
   });
@@ -568,19 +574,18 @@ export async function buildWeeklyMisPdfAsync(
     color: white,
   });
 
-  // Red Score Body (spanning downwards into the header area)
+  // Score Body (spanning downwards into the header area)
   const scoreBoxTotalH = 120;
   page.drawRectangle({
     x: rightBoxX,
     y: startY - scoreBoxTotalH,
     width: rightBoxWidth,
     height: scoreBoxTotalH - topScoreRowH,
-    color: redScoreBg,
+    color: scoreBoxColor,
     borderColor: grayBorder,
     borderWidth: 1,
   });
 
-  const displayScore = gapPercent(creditedDone(totalDone, totalOnTime), totalPlanned) ?? score.gapPercent;
   const mainScoreStr = displayScore != null ? `${displayScore.toFixed(2)}%` : '0.00%';
   page.drawText(mainScoreStr, {
     x: rightBoxX + (mainScoreStr.length > 6 ? 12 : 24),
@@ -721,12 +726,19 @@ export async function buildWeeklyMisPdfAsync(
           ? x + (rv.w - (rv.font === fontBold ? fontBold : fontRegular).widthOfTextAtSize(rv.text, rv.size)) / 2
           : x + 4;
 
+        // A score of exactly 0 (planned === done) or better is on target, not a shortfall —
+        // only a genuine negative gap should render in red. Parses the formatted "-12.34%"
+        // text rather than re-deriving it, since callers format each row differently.
+        const scoreValue = rv.isScore ? parseFloat(rv.text) : NaN;
+        const scoreColor = rv.isScore && rv.text !== '' && Number.isFinite(scoreValue)
+          ? (scoreValue < 0 ? redScoreBg : greenScoreBg)
+          : black;
         page.drawText(rv.text, {
           x: Math.max(x + 2, textX),
           y: curY - 16,
           size: rv.size,
           font: rv.font,
-          color: rv.isScore && rv.text !== '' && rv.text !== '0%' ? redScoreBg : black,
+          color: scoreColor,
         });
       }
 

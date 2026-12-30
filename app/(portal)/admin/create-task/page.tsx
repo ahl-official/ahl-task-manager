@@ -29,8 +29,8 @@ export default async function CreateTaskPage() {
   const readLimitReached = users.length === 0;
 
   return (
-    <div className="p-6 max-w-2xl">
-      <div className="mb-6">
+    <div className="p-3 sm:p-6 max-w-2xl">
+      <div className="mb-4 sm:mb-6">
         <h1 className="text-xl font-semibold text-gray-900">Create Task</h1>
         <p className="mt-0.5 text-sm text-gray-500">Delegate a new task to a team member</p>
       </div>

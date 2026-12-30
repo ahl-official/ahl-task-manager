@@ -92,7 +92,7 @@ export function isCompletedOrVerified(status: string | null | undefined): boolea
 
 export function canUserShiftTask(
   user: { uid: string; role: string; department?: string } | null | undefined,
-  task: { assignedTo: string; status: string; category?: string; isShifted?: boolean; childTaskId?: string } | null | undefined,
+  task: { assignedTo: string; status: string; category?: string } | null | undefined,
 ): boolean {
   if (!user || !task) return false;
 
@@ -102,8 +102,9 @@ export function canUserShiftTask(
     return false;
   }
 
-  if (task.isShifted || task.childTaskId || task.status.startsWith('Shifted')) return false;
-  if (task.status === 'Completed' || task.status === 'Verified' || task.status === 'Dead') return false;
+  // A task can be shifted (reassigned) any number of times — there's no parent/child
+  // chain to cap anymore, just the same task row changing hands.
+  if (task.status === 'Completed' || task.status === 'Verified' || task.status === 'Dead' || task.status.startsWith('Shifted')) return false;
   if (user.role === 'admin') return true;
   return task.assignedTo === user.uid;
 }

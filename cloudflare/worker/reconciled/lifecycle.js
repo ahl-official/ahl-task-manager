@@ -10,59 +10,43 @@ const note=(old,meta,text)=>[String(old||'').replace(/\n?\[AHL_SHIFT \{[^\n]*\}\
 const id=prefix=>prefix+crypto.randomUUID();
 function assert(condition,message,status=400){if(!condition)throw Object.assign(new Error(message),{status})}
 function validDate(value){return typeof value==='string'&&value.trim()&&!Number.isNaN(Date.parse(value))}
-async function parentUpdate(env,task,status,extra={},condition='1',binds=[]){
-  const parent=legacyParent(task);if(!parent)return [];
-  const keys=Object.keys(extra),cols={end_date:'end_date',delayed_date:'delayed_date',delay_reason:'delay_reason',revision_status:'revision_status',completed_at:'completed_at',verified_at:'verified_at',accepted_at:'accepted_at'};
-  const validKeys=keys.filter(k=>cols[k]);
-  return [env.DB.prepare(`UPDATE tasks_current SET status=?,updated_at=?${validKeys.map(k=>','+cols[k]+'=?').join('')} WHERE task_id=? AND ${condition}`).bind('Shifted ('+status+')',new Date().toISOString(),...validKeys.map(k=>extra[k]),parent,...binds)];
-}
+// Shift no longer creates a linked parent/child pair, so there is nothing left to mirror
+// onto a "parent" row — syncTaskCountChange and refreshTaskMis are plain pass-throughs now.
+// legacyParent/legacyChild/shiftMeta stay in use by the lifecycle-action and delete guards
+// below, which still protect any not-yet-migrated historical shifted pairs.
 async function syncTaskCountChange(env,h,oldTask,newTask){
   if(!h.adjustTaskCount)return;
   await h.adjustTaskCount(env,oldTask,newTask);
-  const parentId=oldTask&&legacyParent(oldTask);
-  if(parentId&&newTask&&oldTask.status!==newTask.status){
-    const parent=await env.DB.prepare('SELECT assigned_to,department,status FROM tasks_current WHERE task_id=?').bind(parentId).first();
-    if(parent&&parent.status==='Shifted ('+newTask.status+')'){
-      await h.adjustTaskCount(env,{...parent,status:'Shifted ('+oldTask.status+')'},parent);
-    }
-  }
 }
 async function refreshTaskMis(env,h,before,after){
   await h.refreshDelegationForTaskChange?.(env,before,after);
-  const parentId=legacyParent(before||after);
-  if(parentId){
-    const parent=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(parentId).first();
-    if(parent)await h.refreshDelegationForTaskChange?.(env,parent,parent);
-  }
 }
 export async function routeLifecycle(req,env,url,h){
  try {
   const path=url.pathname;
   if(path==='/tasks/shift'&&req.method==='POST'){
+    // A shift now fully reassigns the same row — no child task, no "Shifted (...)" parent
+    // left behind. The old assignee loses the task outright; it never counts toward their
+    // MIS again. Re-shifting the same task any number of times is allowed: there is no
+    // chain to bound anymore, just one row whose assignee (and shift history in notes) changes.
     const d=await req.json(),task=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(d.taskId||'').first();
-    assert(task,'Task not found',404);assert(!terminal(task.status)&&!legacyParent(task)&&!legacyChild(task),'This task cannot be shifted',409);
+    assert(task,'Task not found',404);assert(!terminal(task.status),'This task cannot be shifted',409);
     assert(!recurring(task.category),'Only One Time tasks can be shifted');
     assert(d.actorRole==='admin'||d.actorUid===task.assigned_to,'Only assignee or admin can shift',403);
     const target=await env.DB.prepare('SELECT * FROM users WHERE uid=?').bind(d.targetUid||'').first();
     assert(target&&target.is_active!==0,'Target user missing or inactive');assert(target.uid!==task.assigned_to,'Select a different assignee');
-    const childId=await h.nextTaskId(env),now=new Date().toISOString(),status='In Progress';
-    const meta={parentTaskId:task.task_id,shiftedByUid:d.actorUid,shiftedByName:d.actorName,shiftedNote:String(d.shiftNote||'').slice(0,1000),shiftedAt:now};
-    const childNote=note(task.notes,meta,`[Shifted by ${d.actorName} from ${task.task_id} to ${childId}]: ${meta.shiftedNote}`);
-    const parentNote=note(task.notes,{childTaskId:childId,shiftedToUid:target.uid,shiftedToName:target.name,shiftedNote:meta.shiftedNote,shiftedAt:now},`[Shifted by ${d.actorName} to ${childId}]: ${meta.shiftedNote}`);
-    const fields=['task_id','description','assigned_to','assigned_to_name','assigned_to_wa','created_by','created_by_name','handoff_uid','handoff_name','handoff_wa','category','priority','status','department','start_date','end_date','delayed_date','delay_reason','revision_status','notes','accepted_at','completed_at','verified_at','created_at','updated_at','day_key','month_key'];
-    const vals=[childId,task.description,target.uid,target.name,target.wa_number||'',d.actorUid,d.actorName,task.handoff_uid,task.handoff_name,task.handoff_wa,task.category,task.priority,status,target.department||task.department,task.start_date,task.end_date,task.delayed_date,task.delay_reason,'none',childNote,status==='In Progress'?now:null,null,null,now,now,task.day_key,task.month_key];
-    // Optimistic condition is checked in the insert; the parent update requires that insert.
+    const now=new Date().toISOString(),status='In Progress';
+    const meta={shiftedByUid:d.actorUid,shiftedByName:d.actorName,shiftedFromUid:task.assigned_to,shiftedFromName:task.assigned_to_name,shiftedNote:String(d.shiftNote||'').slice(0,1000),shiftedAt:now};
+    const newNotes=note(task.notes,meta,`[Shifted by ${d.actorName}: ${task.assigned_to_name} -> ${target.name}]: ${meta.shiftedNote}`);
     await env.DB.batch([
-      env.DB.prepare(`INSERT INTO tasks_current (${fields.join(',')}) SELECT ${fields.map(()=>'?').join(',')} FROM tasks_current WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?`).bind(...vals,task.task_id,task.status,task.updated_at||''),
-      env.DB.prepare('UPDATE tasks_current SET status=?,notes=?,updated_at=? WHERE task_id=? AND EXISTS(SELECT 1 FROM tasks_current WHERE task_id=?)').bind('Shifted ('+status+')',parentNote,now,task.task_id,childId)
+      env.DB.prepare("UPDATE tasks_current SET assigned_to=?,assigned_to_name=?,assigned_to_wa=?,department=?,status=?,revision_status='none',notes=?,accepted_at=?,updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?")
+        .bind(target.uid,target.name,target.wa_number||'',target.department||task.department,status,newNotes,now,now,task.task_id,task.status,task.updated_at||'')
     ]);
-    const child=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(childId).first();assert(child,'Task changed; refresh before shifting',409);
-    const parent=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(task.task_id).first();
-    await h.adjustTaskCount?.(env,null,child);
-    await h.adjustTaskCount?.(env,task,parent);
-    await refreshTaskMis(env,h,task,parent);
-    await h.refreshDelegationForTaskChange?.(env,null,child);
-    return response({childTask:h.taskFromRow(child),parentTask:h.taskFromRow(parent)});
+    const updated=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(task.task_id).first();
+    assert(updated&&updated.assigned_to===target.uid&&updated.updated_at===now,'Task changed; refresh before shifting',409);
+    await h.adjustTaskCount?.(env,task,updated);
+    await refreshTaskMis(env,h,task,updated);
+    return response({task:h.taskFromRow(updated)});
   }
   if(path==='/revisions'&&['POST','PATCH'].includes(req.method)){
     const d=await req.json(),now=new Date().toISOString();
@@ -96,7 +80,6 @@ export async function routeLifecycle(req,env,url,h){
       const statements=[
         env.DB.prepare("INSERT INTO revisions(id,task_id,requested_by,requested_by_name,requested_date,reason,status,created_at,type) SELECT ?,?,?,?,?,?,'pending',?,? FROM tasks_current WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=? AND NOT EXISTS(SELECT 1 FROM revisions WHERE task_id=? AND status='pending')").bind(revisionId,task.task_id,d.requestedBy,d.requestedByName||'',reqDate,String(d.reason).trim(),now,revType,task.task_id,task.status,task.updated_at||'',task.task_id),
         env.DB.prepare(`UPDATE tasks_current SET status=?,revision_status='requested',delay_reason=?,updated_at=?${extraTaskCols} WHERE task_id=? AND `+condition).bind(targetStatus,String(d.reason).trim(),now,...extraTaskBinds,task.task_id,revisionId),
-        ...await parentUpdate(env,task,targetStatus,{revision_status:'requested'},condition,[revisionId])
       ];await env.DB.batch(statements);
       const rev=await env.DB.prepare('SELECT * FROM revisions WHERE id=?').bind(revisionId).first();assert(rev,'Task changed; refresh before requesting revision',409);
       const updatedTask=await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id=?').bind(task.task_id).first();
@@ -140,7 +123,6 @@ export async function routeLifecycle(req,env,url,h){
     await env.DB.batch([
       env.DB.prepare("UPDATE revisions SET status=?,decided_by=?,decided_by_name=?,decided_at=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM tasks_current WHERE task_id=?)").bind(d.decision,d.decidedBy,d.decidedByName||'',decisionAt,rev.id,task.task_id),
       env.DB.prepare(`UPDATE tasks_current SET status=?,updated_at=?,${cols.map(k=>k+'=?').join(',')} WHERE task_id=? AND ${condition}`).bind(targetStatus,now,...cols.map(k=>extra[k]),task.task_id,...binds),
-      ...await parentUpdate(env,task,targetStatus,extra,condition,binds),
       env.DB.prepare('UPDATE revisions SET decided_at=? WHERE id=? AND decided_at=?').bind(now,rev.id,decisionAt)
     ]);
     const updated=await env.DB.prepare('SELECT * FROM revisions WHERE id=?').bind(rev.id).first();assert(updated.status===d.decision&&updated.decided_by===d.decidedBy&&updated.decided_at===now,'Revision changed; refresh',409);
@@ -182,7 +164,6 @@ export async function routeLifecycle(req,env,url,h){
       statements.push(env.DB.prepare(`UPDATE scores SET tasks_completed=MAX(0,tasks_completed+?),on_time_count=MAX(0,on_time_count+?),late_count=MAX(0,late_count+?),last_updated=? WHERE uid=? AND ${condition}`).bind(delta,onTime?delta:0,late?delta:0,now,task.assigned_to,...guard));
       statements.push(env.DB.prepare(`UPDATE scores SET monthly_score=MIN(100,MAX(0,ROUND((on_time_count+0.5*late_count)*100.0/MAX(tasks_assigned,1)))) WHERE uid=? AND ${condition}`).bind(task.assigned_to,...guard));
     }
-    statements.push(...await parentUpdate(env,task,status,{completed_at:completedAt,verified_at:verifiedAt},condition,guard));
     statements.push(env.DB.prepare("UPDATE tasks_current SET status=?,completed_at=?,verified_at=?,accepted_at=COALESCE(accepted_at,?),updated_at=? WHERE task_id=? AND status=? AND COALESCE(updated_at,'')=?").bind(status,completedAt,verifiedAt,now,now,task.task_id,task.status,task.updated_at||''));
     if(d.actorName){
       statements.push(env.DB.prepare("INSERT INTO logs (id, type, message, meta_json, created_at) VALUES (?, 'TASK_UPDATED', ?, ?, ?)").bind(id('log_'),`${task.task_id} ${action} by ${d.actorName}`,JSON.stringify({taskId:task.task_id,uid:d.actorUid||''}),now));
@@ -232,15 +213,6 @@ export async function routeLifecycle(req,env,url,h){
         );
       }
       await env.DB.batch([...statements,...countStatements]);
-      for(const task of verifiedTasks){
-        const parentId=legacyParent(task);
-        if(parentId){
-          const parent=await env.DB.prepare('SELECT assigned_to,department,status FROM tasks_current WHERE task_id=?').bind(parentId).first();
-          if(parent&&parent.status==='Shifted (Verified)'){
-            await h.adjustTaskCount(env,{...parent,status:'Shifted (Completed)'},parent);
-          }
-        }
-      }
     }
     return response({verifiedIds:verifiedTasks.map(t=>t.task_id),count:verifiedTasks.length,tasks:verifiedTasks.map(h.taskFromRow)});
   }

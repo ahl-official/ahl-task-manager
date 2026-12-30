@@ -409,40 +409,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
     }
 
-    // Synchronize status between Parent and Child tasks
-    if (updatedTask) {
-      if (task.parentTaskId) {
-        // Child task changed -> update parent task
-        const parentTask = await adminGetTask(task.parentTaskId);
-        if (parentTask) {
-          let parentStatus: TaskStatus = 'Shifted';
-          if (updatedTask.status === 'Verified') parentStatus = 'Shifted (Verified)';
-          else if (updatedTask.status === 'Completed') parentStatus = 'Shifted (Completed)';
-          else if (updatedTask.status === 'In Progress') parentStatus = 'Shifted (In Progress)';
-          else if (updatedTask.status === 'Delay Requested') parentStatus = 'Shifted (Delay Requested)';
-          else if (updatedTask.status === 'Overdue') parentStatus = 'Shifted (Overdue)';
-          else if (updatedTask.status === 'Pending Accept') parentStatus = 'Shifted (Pending Accept)';
-          else if (updatedTask.status === 'Dead') parentStatus = 'Dead';
-          else if (updatedTask.status === 'Dead Requested') parentStatus = 'Shifted (Dead Requested)';
-
-          await adminUpdateTaskStatus(task.parentTaskId, parentStatus, {
-            completedAt: updatedTask.completedAt,
-            verifiedAt: updatedTask.verifiedAt,
-            acceptedAt: updatedTask.acceptedAt ?? parentTask.acceptedAt,
-          }).catch(() => { });
-        }
-      } else if (task.childTaskId) {
-        // Parent task changed -> update child task
-        if (action === 'verify' && updatedTask.status === 'Verified') {
-          await adminUpdateTaskStatus(task.childTaskId, 'Verified', { verifiedAt: now }).catch(() => { });
-        } else if (action === 'complete') {
-          await adminUpdateTaskStatus(task.childTaskId, isAdmin ? 'Verified' : 'Completed', {
-            completedAt: now,
-            verifiedAt: isAdmin ? now : undefined,
-          }).catch(() => { });
-        }
-      }
-    }
+    // Shift no longer creates a linked parent/child pair (a shift now reassigns the same
+    // task row outright), so there is nothing left to mirror between a "parent" and
+    // "child" task here. This also avoids resurrecting a soft-deleted legacy parent row
+    // via a stray status write from its still-existing child.
 
     const updated = updatedTask ?? await adminGetTask(params.id);
     return NextResponse.json({ success: true, data: serializeTask(updated!) });

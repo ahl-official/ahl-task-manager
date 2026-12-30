@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/utils/auth';
 import { computeMisScoresForWeek, overlayLiveFmsOnScores } from '@/lib/mis/compute';
 import { buildMisMasterReport } from '@/lib/mis/masterReport';
-import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal } from '@/lib/mis/sheetFormula';
+import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
 import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetLatestMisByPerson, adminGetMisWeeklySnapshots, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { adminGetMisMonthlySnapshots, getMonthDateRange, saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
-import { buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
-import type { MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
+import { buildMonthlyDetailScoresFromSnapshots, buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
+import type { MisMonthlyPersonReport, MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
 import { misCacheKey, misCacheSet } from '@/lib/mis/cache';
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { cfApi } from '@/lib/cloudflare/api';
@@ -114,25 +114,59 @@ export async function GET(req: NextRequest) {
       if (!Number.isInteger(year) || year < 2020 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
         return NextResponse.json({ success: false, error: 'Invalid month or year' }, { status: 400 });
       }
-      const current = getMisWeekPeriod();
-      // Include the active week for the current month so newly completed work moves the monthly score immediately.
-      const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
-      const snapshots = slots.length
-        ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
-        : [];
-      const scores: MisPersonScore[] = [];
-      for (let index = 0; index < slots.length; index += 2) {
-        const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
-          snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
-          preferSnapshot: slot.weekStart < current.weekStart,
-          fresh,
-        })));
-        for (const result of weeks) scores.push(...result.rows);
-      }
+      const defaultRange = getMonthDateRange(year, month);
+      const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const rawStart = searchParams.get('startDate');
+      const rawEnd = searchParams.get('endDate');
+      const customStart = rawStart && DATE_RE.test(rawStart) ? rawStart : null;
+      const customEnd = rawEnd && DATE_RE.test(rawEnd) ? rawEnd : null;
+      // An admin-chosen range replaces the whole-month, week-bucketed aggregation below with
+      // a single live score computed over exactly those dates (so excluded days are excluded,
+      // not just hidden) — only when it actually differs from the plain calendar month.
+      const useCustomRange = Boolean(
+        customStart && customEnd && customStart <= customEnd &&
+        (customStart !== defaultRange.monthStart || customEnd !== defaultRange.monthEnd),
+      );
+
       const users = await adminGetAllUsers();
       const byUid = new Map(users.map(user => [user.uid, user]));
       const byName = new Map(users.map(user => [normalizePersonName(user.name), user]));
-      let reports = buildMonthlyReportsFromSnapshots(scores, year, month - 1).filter(row => {
+
+      let reports: MisMonthlyPersonReport[];
+      if (useCustomRange) {
+        // Not forced strict: lets repeat requests for the same range reuse computeMisScoresForWeek's
+        // own ~60s cache instead of re-hitting Sheets/D1 live on every load, same as a normal week does.
+        const rangeScores = await computeMisScoresForWeek(customStart!, customEnd!, { strict: fresh });
+        reports = rangeScores.map(row => ({
+          uid: row.uid,
+          name: row.name,
+          department: row.department,
+          waNumber: row.waNumber,
+          w1: null, w2: null, w3: null, w4: null, w5: null,
+          ms: workDoneOnTimeGap(row),
+          monthKey: defaultRange.monthKey,
+          monthName: defaultRange.monthName,
+        }));
+      } else {
+        const current = getMisWeekPeriod();
+        // Include the active week for the current month so newly completed work moves the monthly score immediately.
+        const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
+        const snapshots = slots.length
+          ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
+          : [];
+        const scores: MisPersonScore[] = [];
+        for (let index = 0; index < slots.length; index += 2) {
+          const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
+            snapshots: snapshots.filter(row => row.weekKey === slot.weekKey),
+            preferSnapshot: slot.weekStart < current.weekStart,
+            fresh,
+          })));
+          for (const result of weeks) scores.push(...result.rows);
+        }
+        reports = buildMonthlyReportsFromSnapshots(scores, year, month - 1);
+      }
+
+      reports = reports.filter(row => {
         const user = (row.uid ? byUid.get(row.uid) : undefined) ?? byName.get(normalizePersonName(row.name));
         if (isVinittUser(user) || isVinittUser({ uid: row.uid, name: row.name })) return false;
         return user?.isActive === true && row.ms !== null;
@@ -153,7 +187,12 @@ export async function GET(req: NextRequest) {
           w5Label: formatGapPercent(row.w5),
           msLabel: formatGapPercent(row.ms),
         })),
-        meta: { year, month, elevated: canViewAll(session) },
+        meta: {
+          year,
+          month,
+          elevated: canViewAll(session),
+          range: useCustomRange ? { startDate: customStart, endDate: customEnd, custom: true } : { startDate: defaultRange.monthStart, endDate: defaultRange.monthEnd, custom: false },
+        },
       }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
 
@@ -169,10 +208,24 @@ export async function GET(req: NextRequest) {
       const isPastMonth = monthMeta.monthKey < currentMonthKey;
       const forceLive = searchParams.get('source') === 'live';
 
+      const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+      const rawStart = searchParams.get('startDate');
+      const rawEnd = searchParams.get('endDate');
+      const customStart = rawStart && DATE_RE.test(rawStart) ? rawStart : null;
+      const customEnd = rawEnd && DATE_RE.test(rawEnd) ? rawEnd : null;
+      const useCustomRange = Boolean(
+        customStart && customEnd && customStart <= customEnd &&
+        (customStart !== monthMeta.monthStart || customEnd !== monthMeta.monthEnd),
+      );
+      const rangeStart = useCustomRange ? customStart! : monthMeta.monthStart;
+      const rangeEnd = useCustomRange ? customEnd! : monthMeta.monthEnd;
+
       let rows: MisPersonScore[] = [];
       let monthlySource: 'snapshot' | 'live' = 'live';
 
-      if (isPastMonth && !fresh && !forceLive) {
+      // A custom range is never served from, or saved into, the whole-month snapshot —
+      // that snapshot represents the full calendar month and must stay accurate for it.
+      if (!useCustomRange && isPastMonth && !fresh && !forceLive) {
         const stored = await adminGetMisMonthlySnapshots({ year, monthKey: monthMeta.monthKey });
         if (stored.length > 0) {
           rows = stored;
@@ -181,8 +234,30 @@ export async function GET(req: NextRequest) {
       }
 
       if (rows.length === 0) {
-        rows = await computeMisScoresForWeek(monthMeta.monthStart, monthMeta.monthEnd, { strict: fresh });
-        if (canViewAll(session) && rows.length > 0) {
+        if (useCustomRange) {
+          // No weekly snapshot boundaries to average over an arbitrary range — one live calc.
+          rows = await computeMisScoresForWeek(rangeStart, rangeEnd, { strict: fresh });
+        } else {
+          // Match the WhatsApp monthly PDF: average each week's already due-date-scoped gap
+          // (same weekly mis_weekly data, same averageWeekGaps formula) instead of computing one
+          // gap over the whole month's summed totals — same underlying data, same method, so
+          // the Admin view and the PDF agree.
+          const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
+          const weekSnapshots = slots.length
+            ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
+            : [];
+          const weeklyScores: MisPersonScore[] = [];
+          for (let index = 0; index < slots.length; index += 2) {
+            const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
+              snapshots: weekSnapshots.filter(row => row.weekKey === slot.weekKey),
+              preferSnapshot: slot.weekStart < current.weekStart,
+              fresh,
+            })));
+            for (const result of weeks) weeklyScores.push(...result.rows);
+          }
+          rows = buildMonthlyDetailScoresFromSnapshots(weeklyScores, year, month - 1);
+        }
+        if (!useCustomRange && canViewAll(session) && rows.length > 0) {
           saveMisMonthlySnapshots({ year, month, rows }).catch(err => {
             console.error('[MIS monthly] Background snapshot save failed:', err);
           });
@@ -203,38 +278,46 @@ export async function GET(req: NextRequest) {
         );
       }
       let taskCounts = await cfApi<Array<{ uid: string; name: string; department: string; planned: number; active: number; pending: number; completed: number; overdue: number }>>(
-        '/mis/delegation-counts?' + new URLSearchParams({ weekStart: monthMeta.monthStart, weekEnd: monthMeta.monthEnd, ...(fresh ? { fresh: 'true' } : {}) }),
+        '/mis/delegation-counts?' + new URLSearchParams({ weekStart: rangeStart, weekEnd: rangeEnd, ...(fresh ? { fresh: 'true' } : {}) }),
       );
       if (!canViewAll(session)) taskCounts = taskCounts.filter(row => row.uid === session.uid);
       else if (session.role === 'leader') taskCounts = taskCounts.filter(row =>
         normalizePersonName(row.department) === normalizePersonName(session.department));
       return NextResponse.json({
         success: true,
-        data: rows.map(row => ({
-          ...applyLateCredit(row),
-          gapLabel: formatGapPercent(applyLateCredit(row).gapPercent),
-          weekKey: monthMeta.monthKey,
-          weekStart: monthMeta.monthStart,
-          weekEnd: monthMeta.monthEnd,
-          monthKey: monthMeta.monthKey,
-          monthStart: monthMeta.monthStart,
-          monthEnd: monthMeta.monthEnd,
-          monthName: monthMeta.monthName,
-          year: monthMeta.year,
-        })),
+        // Non-custom-range rows already carry the right score (a stored monthly snapshot, or
+        // freshly averaged across the month's weeks) — applyLateCredit's computeG4 would replace
+        // that average with a gap over the summed totals, re-introducing the Admin/PDF mismatch.
+        // Only a custom range (one live calc, no weeks to average) still needs it.
+        data: rows.map(row => {
+          const scored = useCustomRange ? applyLateCredit(row) : row;
+          return {
+            ...scored,
+            gapLabel: formatGapPercent(scored.gapPercent),
+            weekKey: monthMeta.monthKey,
+            weekStart: rangeStart,
+            weekEnd: rangeEnd,
+            monthKey: monthMeta.monthKey,
+            monthStart: rangeStart,
+            monthEnd: rangeEnd,
+            monthName: monthMeta.monthName,
+            year: monthMeta.year,
+          };
+        }),
         meta: {
           taskCounts,
           year,
           month,
           weekKey: monthMeta.monthKey,
-          weekStart: monthMeta.monthStart,
-          weekEnd: monthMeta.monthEnd,
+          weekStart: rangeStart,
+          weekEnd: rangeEnd,
           monthKey: monthMeta.monthKey,
-          monthStart: monthMeta.monthStart,
-          monthEnd: monthMeta.monthEnd,
+          monthStart: rangeStart,
+          monthEnd: rangeEnd,
           monthName: monthMeta.monthName,
           source: monthlySource,
           elevated: canViewAll(session),
+          range: useCustomRange ? { startDate: customStart, endDate: customEnd, custom: true } : { startDate: monthMeta.monthStart, endDate: monthMeta.monthEnd, custom: false },
         },
       }, { headers: { 'Cache-Control': 'private, no-store' } });
     }

@@ -243,16 +243,34 @@ export default function ScoresClient({
 
   const selectedWeekMeta = useMemo(() => getMisWeekPeriod(weekStart || defaultWeek.weekStart), [weekStart, defaultWeek.weekStart]);
   const selectedMonthMeta = useMemo(() => getMonthRange(monthYear, monthNum), [monthYear, monthNum]);
+  const [monthRangeStart, setMonthRangeStart] = useState(selectedMonthMeta.monthStart);
+  const [monthRangeEnd, setMonthRangeEnd] = useState(selectedMonthMeta.monthEnd);
+  const isCustomMonthRange = monthRangeStart !== selectedMonthMeta.monthStart || monthRangeEnd !== selectedMonthMeta.monthEnd;
+
+  // Picking a different month/year resets the range to that month's full span, rather than
+  // carrying a stale custom range (e.g. "5th-20th") over into an unrelated month.
+  useEffect(() => {
+    setMonthRangeStart(selectedMonthMeta.monthStart);
+    setMonthRangeEnd(selectedMonthMeta.monthEnd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMonthMeta.monthKey]);
+
+  const effectiveMonthMeta = useMemo(() => ({
+    ...selectedMonthMeta,
+    monthStart: monthRangeStart,
+    monthEnd: monthRangeEnd,
+  }), [selectedMonthMeta, monthRangeStart, monthRangeEnd]);
+
   const activePeriod = useMemo(
     () => periodMode === 'monthly'
       ? {
-          weekStart: selectedMonthMeta.monthStart,
-          weekEnd: selectedMonthMeta.monthEnd,
+          weekStart: monthRangeStart,
+          weekEnd: monthRangeEnd,
           weekKey: selectedMonthMeta.monthKey,
           weekNumber: 0,
         }
       : selectedWeekMeta,
-    [periodMode, selectedMonthMeta, selectedWeekMeta],
+    [periodMode, selectedMonthMeta, selectedWeekMeta, monthRangeStart, monthRangeEnd],
   );
   const weekCacheKey = JSON.stringify([viewerRole, currentUid, periodMode, activePeriod.weekStart, activePeriod.weekEnd]);
   const isCurrentWeek = periodMode === 'weekly' && weekOptions[0]?.weekKey === selectedWeekMeta.weekKey;
@@ -387,6 +405,9 @@ export default function ScoresClient({
 
   useEffect(() => {
     if (!activePeriod.weekStart) return;
+    // Wait for a complete, well-formed range before fetching, rather than firing a request
+    // on every keystroke while a date input is mid-edit.
+    if (periodMode === 'monthly' && (!/^\d{4}-\d{2}-\d{2}$/.test(monthRangeStart) || !/^\d{4}-\d{2}-\d{2}$/.test(monthRangeEnd) || monthRangeStart > monthRangeEnd)) return;
 
     const cached = currentUid ? weeklyReports.get(weekCacheKey) : undefined;
     if (cached) {
@@ -404,7 +425,7 @@ export default function ScoresClient({
     (async () => {
       try {
         const params = periodMode === 'monthly'
-          ? new URLSearchParams({ mode: 'monthly', year: String(monthYear), month: String(monthNum) })
+          ? new URLSearchParams({ mode: 'monthly', year: String(monthYear), month: String(monthNum), startDate: monthRangeStart, endDate: monthRangeEnd })
           : new URLSearchParams({ mode: 'live', weekStart });
         if (forceMisRefresh.current) params.set('fresh', 'true');
         const res = await fetch(`/api/mis?${params.toString()}`, { signal });
@@ -434,7 +455,9 @@ export default function ScoresClient({
           if (row.name) map[`name:${String(row.name).trim().toLowerCase()}`] = payload;
         }
         const label = periodMode === 'monthly'
-          ? `${selectedMonthMeta.monthName} ${selectedMonthMeta.year} (${formatDmy(selectedMonthMeta.monthStart)} – ${formatDmy(selectedMonthMeta.monthEnd)})`
+          ? isCustomMonthRange
+            ? `Custom range (${formatDmy(monthRangeStart)} – ${formatDmy(monthRangeEnd)})`
+            : `${selectedMonthMeta.monthName} ${selectedMonthMeta.year} (${formatDmy(selectedMonthMeta.monthStart)} – ${formatDmy(selectedMonthMeta.monthEnd)})`
           : json.meta?.weekStart && json.meta?.weekEnd
             ? formatWeekLabel(json.meta.weekStart, json.meta.weekEnd)
             : formatWeekLabel(selectedWeekMeta.weekStart, selectedWeekMeta.weekEnd);
@@ -451,7 +474,7 @@ export default function ScoresClient({
       }
     })();
     return () => controller.abort();
-  }, [periodMode, monthYear, monthNum, selectedMonthMeta, weekStart, weekCacheKey, currentUid, selectedWeekMeta, activePeriod.weekStart, misRefreshVersion]);
+  }, [periodMode, monthYear, monthNum, selectedMonthMeta, monthRangeStart, monthRangeEnd, isCustomMonthRange, weekStart, weekCacheKey, currentUid, selectedWeekMeta, activePeriod.weekStart, misRefreshVersion]);
 
   function updateTask(updated?: TaskSerialized) {
     if (!updated) {
@@ -480,10 +503,15 @@ export default function ScoresClient({
 
   function scoreForIdentity(identity: { uid: string; name: string; department: string }) {
     const existing = scoreMap[identity.uid];
-    const delegation = lookupMis(pdfByKey, identity.uid, identity.name)?.delegation;
-    const assigned = delegation?.planned ?? 0;
-    const done = delegation?.done ?? 0;
-    const onTime = delegation?.onTime ?? 0;
+    // Full MIS total (Checklist + Delegation + FMS), not just Delegation — matches the
+    // scope of the monthly WhatsApp PDF's "ms" score, so the two numbers agree.
+    const mis = lookupMis(pdfByKey, identity.uid, identity.name);
+    const checklist = mis?.checklist ?? emptyBucket();
+    const delegation = mis?.delegation ?? emptyBucket();
+    const fms = mis?.fms ?? emptyBucket();
+    const assigned = mis?.planned ?? (checklist.planned + delegation.planned + fms.planned);
+    const done = mis?.done ?? (checklist.done + delegation.done + fms.done);
+    const onTime = mis?.onTime ?? (checklist.onTime + delegation.onTime + fms.onTime);
     const monthlyScore = assigned > 0
       ? Math.min(100, Math.max(0, Math.round((creditedDone(done, onTime) / assigned) * 100)))
       : (isCurrentWeek ? Math.min(100, Math.max(0, existing?.monthlyScore ?? 0)) : 0);
@@ -538,6 +566,22 @@ export default function ScoresClient({
     const todayKey = indiaTodayKey();
     if (!dueKey || !todayKey) return false;
     return indiaDayOffset(todayKey, dueKey) < 0;
+  }
+
+  // Mirrors the Worker's delegation scoring: a completed task is "late" when it finished
+  // after its final (delayed, else original) due date — the same cases that pull a
+  // delegation bucket's onTime below its done count. isTaskOverdue alone only catches
+  // work that's still not done; this also catches work that WAS done, just late.
+  function isTaskLateOrOverdue(task: TaskSerialized): boolean {
+    if (isTaskOverdue(task)) return true;
+    const isDone = ['Completed', 'Verified', 'Shifted (Completed)', 'Shifted (Verified)'].includes(task.status);
+    if (!isDone || !task.completedAt) return false;
+    const finalDateRaw = task.delayedDate || task.endDate;
+    if (!finalDateRaw) return false;
+    const finalKey = indiaDateKey(finalDateRaw);
+    const completedKey = indiaDateKey(task.completedAt);
+    if (!finalKey || !completedKey) return false;
+    return completedKey > finalKey;
   }
 
   function userTasks(uid: string, nextFilter: TaskFilter = filter) {
@@ -702,7 +746,7 @@ export default function ScoresClient({
         setPdfDownloadProgress(`Preparing ${downloaded + 1} of ${selected.length}: ${member.name}`);
         try {
           if (periodMode === 'monthly') {
-            await downloadMisMonthlyRangePdf(report as any, selectedMonthMeta);
+            await downloadMisMonthlyRangePdf(report as any, effectiveMonthMeta);
           } else {
             await downloadMisWeeklyPdf(report);
           }
@@ -801,7 +845,7 @@ export default function ScoresClient({
     pdfWeekLabel,
     misLoading,
     isFetchingTasks: isFetchingUserTasks,
-    monthlyMeta: periodMode === 'monthly' ? selectedMonthMeta : null,
+    monthlyMeta: periodMode === 'monthly' ? effectiveMonthMeta : null,
     checklistLateItems,
     isFetchingChecklistLate,
     onOpenChecklistItem: openChecklistItem,
@@ -954,9 +998,40 @@ export default function ScoresClient({
               ))}
             </select>
 
-            <span className="w-full sm:w-auto text-xs font-medium text-gray-500">
-              {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
-            </span>
+            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <Calendar size={16} className="shrink-0 text-gray-400" />
+              <input
+                type="date"
+                value={monthRangeStart}
+                max={monthRangeEnd}
+                onChange={e => setMonthRangeStart(e.target.value)}
+                className="min-w-0 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
+                aria-label="Monthly range start date"
+              />
+              <span className="text-gray-400">–</span>
+              <input
+                type="date"
+                value={monthRangeEnd}
+                min={monthRangeStart}
+                onChange={e => setMonthRangeEnd(e.target.value)}
+                className="min-w-0 border-0 bg-transparent p-0 text-sm text-gray-900 focus:outline-none focus:ring-0"
+                aria-label="Monthly range end date"
+              />
+            </div>
+
+            {isCustomMonthRange ? (
+              <button
+                type="button"
+                onClick={() => { setMonthRangeStart(selectedMonthMeta.monthStart); setMonthRangeEnd(selectedMonthMeta.monthEnd); }}
+                className="text-xs font-semibold text-brand-700 underline hover:text-brand-800"
+              >
+                Reset to full month
+              </button>
+            ) : (
+              <span className="w-full sm:w-auto text-xs font-medium text-gray-500">
+                {formatDmy(selectedMonthMeta.monthStart)} – {formatDmy(selectedMonthMeta.monthEnd)}
+              </span>
+            )}
           </>
         )}
         </div>
@@ -1178,8 +1253,10 @@ export default function ScoresClient({
                     pdfGapPercent: mis.gapPercent,
                     pdfGapLabel: mis.gapLabel,
                   };
-                  const lateTasks = userTasks(selectedUser, 'Overdue');
-                  const lateCount = countsForUser(selectedUser).overdue;
+                  // "Late One Time tasks" in the MIS report should match what pulled the
+                  // Delegation on-time count down — late-but-done work, not just not-done work.
+                  const lateTasks = userTasks(selectedUser, 'all').filter(isTaskLateOrOverdue);
+                  const lateCount = lateTasks.length;
                   return (
                     <div className="space-y-4">
                       <MisDashboard
@@ -1187,9 +1264,9 @@ export default function ScoresClient({
                         mis={mis}
                         weekLabel={pdfWeekLabel}
                         loading={misLoading}
-                        monthlyMeta={periodMode === 'monthly' ? selectedMonthMeta : null}
+                        monthlyMeta={periodMode === 'monthly' ? effectiveMonthMeta : null}
                         onDownload={() => {
-                          downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? selectedMonthMeta : null);
+                          downloadMisPdf(mis, score.monthlyScore ?? 0, periodMode === 'monthly' ? effectiveMonthMeta : null);
                         }}
                       />
 
@@ -1789,7 +1866,10 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3 font-medium text-gray-900">{report.weekEndLabel}</td>
                   <td className="border border-gray-200 px-3 py-3 font-medium text-gray-900">{report.weekNumber || ''}</td>
                   <td
-                    className="border border-gray-200 px-3 py-4 text-center text-2xl font-bold text-red-600 sm:text-3xl"
+                    className={cn(
+                      'border border-gray-200 px-3 py-4 text-center text-2xl font-bold sm:text-3xl',
+                      overallOnTimeScore !== null && overallOnTimeScore >= 0 ? 'text-green-600' : 'text-red-600',
+                    )}
                     colSpan={2}
                   >
                     {misScoreText || '—'}
@@ -1812,7 +1892,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3 text-gray-800">{report.lastWeekPlannedPercent || ''}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{overall.planned}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{overall.done}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center text-lg font-bold text-red-600 sm:text-xl">
+                  <td className={cn('border border-gray-200 px-3 py-3 text-center text-lg font-bold sm:text-xl', getGapColor(overall.gapPercent))}>
                     {overall.gapPercent == null ? '' : `${overall.gapPercent.toFixed(2)}%`}
                   </td>
                   <td className="border border-gray-200 px-3 py-3 text-gray-800">{report.nextWeekPlannedPercent || ''}</td>
@@ -1824,7 +1904,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3" />
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{onTimeRow.planned}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{onTimeRow.done}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center text-lg font-bold text-red-600 sm:text-xl">
+                  <td className={cn('border border-gray-200 px-3 py-3 text-center text-lg font-bold sm:text-xl', getGapColor(onTimeRow.gapPercent))}>
                     {onTimeRow.gapPercent == null ? '' : `${onTimeRow.gapPercent.toFixed(2)}%`}
                   </td>
                   <td className="border border-gray-200 px-3 py-3" />
@@ -1933,7 +2013,7 @@ function SimplifiedMisBuckets({ score, mis }: { score: any; mis: MisPersonView |
             <td className="px-4 py-3">{mis?.planned ?? 0}</td>
             <td className="px-4 py-3">{mis?.done ?? 0}</td>
             <td className="px-4 py-3">{mis?.onTime ?? 0}</td>
-            <td className={cn('px-4 py-3 text-red-600', getGapColor(mis?.gapPercent ?? null))}>{mis?.gapLabel ?? '—'}</td>
+            <td className={cn('px-4 py-3', getGapColor(mis?.gapPercent ?? null))}>{mis?.gapLabel ?? '—'}</td>
           </tr>
           <tr className="border-t border-gray-100">
             <td className="px-4 py-3 text-gray-500" colSpan={4}>Portal MIS (on-time / assigned)</td>

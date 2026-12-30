@@ -263,6 +263,11 @@ export async function POST(req: NextRequest) {
       } else {
         session.name = body.createdByName || 'Automation';
       }
+      // Automated tasks aren't created through the UI, so nothing else marks them as such
+      // on the task itself - without this, there's no way to tell from the task record alone
+      // that it came from a script rather than a person.
+      const marker = `[Created via Automation API: ${session.name}]`;
+      body.notes = body.notes ? `${body.notes}\n${marker}` : marker;
     }
 
     const allUsers = await adminGetAllUsers().catch(() => []);
