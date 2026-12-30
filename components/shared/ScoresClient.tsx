@@ -503,10 +503,15 @@ export default function ScoresClient({
 
   function scoreForIdentity(identity: { uid: string; name: string; department: string }) {
     const existing = scoreMap[identity.uid];
-    const delegation = lookupMis(pdfByKey, identity.uid, identity.name)?.delegation;
-    const assigned = delegation?.planned ?? 0;
-    const done = delegation?.done ?? 0;
-    const onTime = delegation?.onTime ?? 0;
+    // Full MIS total (Checklist + Delegation + FMS), not just Delegation — matches the
+    // scope of the monthly WhatsApp PDF's "ms" score, so the two numbers agree.
+    const mis = lookupMis(pdfByKey, identity.uid, identity.name);
+    const checklist = mis?.checklist ?? emptyBucket();
+    const delegation = mis?.delegation ?? emptyBucket();
+    const fms = mis?.fms ?? emptyBucket();
+    const assigned = mis?.planned ?? (checklist.planned + delegation.planned + fms.planned);
+    const done = mis?.done ?? (checklist.done + delegation.done + fms.done);
+    const onTime = mis?.onTime ?? (checklist.onTime + delegation.onTime + fms.onTime);
     const monthlyScore = assigned > 0
       ? Math.min(100, Math.max(0, Math.round((creditedDone(done, onTime) / assigned) * 100)))
       : (isCurrentWeek ? Math.min(100, Math.max(0, existing?.monthlyScore ?? 0)) : 0);
@@ -1861,7 +1866,10 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3 font-medium text-gray-900">{report.weekEndLabel}</td>
                   <td className="border border-gray-200 px-3 py-3 font-medium text-gray-900">{report.weekNumber || ''}</td>
                   <td
-                    className="border border-gray-200 px-3 py-4 text-center text-2xl font-bold text-red-600 sm:text-3xl"
+                    className={cn(
+                      'border border-gray-200 px-3 py-4 text-center text-2xl font-bold sm:text-3xl',
+                      overallOnTimeScore !== null && overallOnTimeScore >= 0 ? 'text-green-600' : 'text-red-600',
+                    )}
                     colSpan={2}
                   >
                     {misScoreText || '—'}
@@ -1884,7 +1892,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3 text-gray-800">{report.lastWeekPlannedPercent || ''}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{overall.planned}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{overall.done}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center text-lg font-bold text-red-600 sm:text-xl">
+                  <td className={cn('border border-gray-200 px-3 py-3 text-center text-lg font-bold sm:text-xl', getGapColor(overall.gapPercent))}>
                     {overall.gapPercent == null ? '' : `${overall.gapPercent.toFixed(2)}%`}
                   </td>
                   <td className="border border-gray-200 px-3 py-3 text-gray-800">{report.nextWeekPlannedPercent || ''}</td>
@@ -1896,7 +1904,7 @@ function MisDashboard({
                   <td className="border border-gray-200 px-3 py-3" />
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{onTimeRow.planned}</td>
                   <td className="border border-gray-200 px-3 py-3 text-base font-medium text-gray-900">{onTimeRow.done}</td>
-                  <td className="border border-gray-200 px-3 py-3 text-center text-lg font-bold text-red-600 sm:text-xl">
+                  <td className={cn('border border-gray-200 px-3 py-3 text-center text-lg font-bold sm:text-xl', getGapColor(onTimeRow.gapPercent))}>
                     {onTimeRow.gapPercent == null ? '' : `${onTimeRow.gapPercent.toFixed(2)}%`}
                   </td>
                   <td className="border border-gray-200 px-3 py-3" />
@@ -2005,7 +2013,7 @@ function SimplifiedMisBuckets({ score, mis }: { score: any; mis: MisPersonView |
             <td className="px-4 py-3">{mis?.planned ?? 0}</td>
             <td className="px-4 py-3">{mis?.done ?? 0}</td>
             <td className="px-4 py-3">{mis?.onTime ?? 0}</td>
-            <td className={cn('px-4 py-3 text-red-600', getGapColor(mis?.gapPercent ?? null))}>{mis?.gapLabel ?? '—'}</td>
+            <td className={cn('px-4 py-3', getGapColor(mis?.gapPercent ?? null))}>{mis?.gapLabel ?? '—'}</td>
           </tr>
           <tr className="border-t border-gray-100">
             <td className="px-4 py-3 text-gray-500" colSpan={4}>Portal MIS (on-time / assigned)</td>

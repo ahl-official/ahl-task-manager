@@ -6,7 +6,7 @@ import { computeG4, creditedDone, formatGapPercent, gapPercent, gapToDecimal, wo
 import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
 import { adminGetLatestMisByPerson, adminGetMisWeeklySnapshots, saveMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { adminGetMisMonthlySnapshots, getMonthDateRange, saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
-import { buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
+import { buildMonthlyDetailScoresFromSnapshots, buildMonthlyReportsFromSnapshots } from '@/lib/mis/monthlyReport';
 import type { MisMonthlyPersonReport, MisPersonScore, MisWeeklySnapshot } from '@/lib/mis/types';
 import { misCacheKey, misCacheSet } from '@/lib/mis/cache';
 import { adminGetAllUsers } from '@/lib/firebase/users';
@@ -234,7 +234,29 @@ export async function GET(req: NextRequest) {
       }
 
       if (rows.length === 0) {
-        rows = await computeMisScoresForWeek(rangeStart, rangeEnd, { strict: fresh });
+        if (useCustomRange) {
+          // No weekly snapshot boundaries to average over an arbitrary range — one live calc.
+          rows = await computeMisScoresForWeek(rangeStart, rangeEnd, { strict: fresh });
+        } else {
+          // Match the WhatsApp monthly PDF: average each week's already due-date-scoped gap
+          // (same weekly mis_weekly data, same averageWeekGaps formula) instead of computing one
+          // gap over the whole month's summed totals — same underlying data, same method, so
+          // the Admin view and the PDF agree.
+          const slots = getMonthWeekSlots(year, month - 1).filter(slot => slot.weekStart <= current.weekStart);
+          const weekSnapshots = slots.length
+            ? await adminGetMisWeeklySnapshots({ year, monthName: slots[0].monthName, fresh })
+            : [];
+          const weeklyScores: MisPersonScore[] = [];
+          for (let index = 0; index < slots.length; index += 2) {
+            const weeks = await Promise.all(slots.slice(index, index + 2).map(slot => loadWeekScores(slot, {
+              snapshots: weekSnapshots.filter(row => row.weekKey === slot.weekKey),
+              preferSnapshot: slot.weekStart < current.weekStart,
+              fresh,
+            })));
+            for (const result of weeks) weeklyScores.push(...result.rows);
+          }
+          rows = buildMonthlyDetailScoresFromSnapshots(weeklyScores, year, month - 1);
+        }
         if (!useCustomRange && canViewAll(session) && rows.length > 0) {
           saveMisMonthlySnapshots({ year, month, rows }).catch(err => {
             console.error('[MIS monthly] Background snapshot save failed:', err);
@@ -263,18 +285,25 @@ export async function GET(req: NextRequest) {
         normalizePersonName(row.department) === normalizePersonName(session.department));
       return NextResponse.json({
         success: true,
-        data: rows.map(row => ({
-          ...applyLateCredit(row),
-          gapLabel: formatGapPercent(applyLateCredit(row).gapPercent),
-          weekKey: monthMeta.monthKey,
-          weekStart: rangeStart,
-          weekEnd: rangeEnd,
-          monthKey: monthMeta.monthKey,
-          monthStart: rangeStart,
-          monthEnd: rangeEnd,
-          monthName: monthMeta.monthName,
-          year: monthMeta.year,
-        })),
+        // Non-custom-range rows already carry the right score (a stored monthly snapshot, or
+        // freshly averaged across the month's weeks) — applyLateCredit's computeG4 would replace
+        // that average with a gap over the summed totals, re-introducing the Admin/PDF mismatch.
+        // Only a custom range (one live calc, no weeks to average) still needs it.
+        data: rows.map(row => {
+          const scored = useCustomRange ? applyLateCredit(row) : row;
+          return {
+            ...scored,
+            gapLabel: formatGapPercent(scored.gapPercent),
+            weekKey: monthMeta.monthKey,
+            weekStart: rangeStart,
+            weekEnd: rangeEnd,
+            monthKey: monthMeta.monthKey,
+            monthStart: rangeStart,
+            monthEnd: rangeEnd,
+            monthName: monthMeta.monthName,
+            year: monthMeta.year,
+          };
+        }),
         meta: {
           taskCounts,
           year,

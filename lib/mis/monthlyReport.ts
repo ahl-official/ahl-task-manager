@@ -1,6 +1,7 @@
-import { averageWeekGaps, gapToDecimal, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
-import type { MisMonthlyPersonReport, MisPersonScore } from '@/lib/mis/types';
-import { getMonthWeekSlots } from '@/lib/mis/week';
+import { addBuckets, averageWeekGaps, emptyBucket, gapPercent as computeGapPercent, gapToDecimal, workDoneOnTimeGap } from '@/lib/mis/sheetFormula';
+import type { MisMonthlyPersonReport, MisParameterRow, MisPersonScore } from '@/lib/mis/types';
+import { getMisWeekPeriod, getMonthWeekSlots } from '@/lib/mis/week';
+import { computeMisScoresForWeek } from '@/lib/mis/compute';
 import { adminGetMisWeeklySnapshots } from '@/lib/mis/weeklySnapshot';
 import { saveMisMonthlySnapshots } from '@/lib/mis/monthlySnapshot';
 import { buildMonthlyMisPdfBuffer } from '@/lib/mis/docTemplatePdf';
@@ -66,6 +67,83 @@ export function buildMonthlyReportsFromSnapshots(
   return reports.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Full Checklist+Delegation+FMS breakdown for a month, for the Admin Scores tab and
+ * Download-PDF modal — kept in step with the WhatsApp monthly PDF, which averages the
+ * same weeks' gap percentages (ms) rather than computing one gap over the whole month's
+ * summed totals. Bucket/parameter counts are still the real summed totals (useful for the
+ * table), but the headline gapPercent is that same weekly average, so the two numbers agree.
+ */
+export function buildMonthlyDetailScoresFromSnapshots(
+  snapshots: MisPersonScore[],
+  year: number,
+  monthIndex0: number,
+): MisPersonScore[] {
+  const slots = getMonthWeekSlots(year, monthIndex0);
+
+  const byPerson = new Map<string, MisPersonScore[]>();
+  for (const row of snapshots) {
+    const key = normalizePersonName(row.name);
+    const list = byPerson.get(key) ?? [];
+    list.push(row);
+    byPerson.set(key, list);
+  }
+
+  const results: MisPersonScore[] = [];
+  for (const [, rows] of Array.from(byPerson.entries())) {
+    const sample = rows[0];
+    const weekGaps = slots.map(slot => {
+      const match = rows.find(row => row.weekKey === slot.weekKey);
+      return match ? workDoneOnTimeGap(match) : null;
+    });
+    const ms = averageWeekGaps(weekGaps);
+
+    const checklist = addBuckets(...rows.map(row => row.checklist ?? emptyBucket()));
+    const delegation = addBuckets(...rows.map(row => row.delegation ?? emptyBucket()));
+    const fms = addBuckets(...rows.map(row => row.fms ?? emptyBucket()));
+    const total = addBuckets(checklist, delegation, fms);
+
+    const paramsById = new Map<string, MisParameterRow>();
+    for (const row of rows) {
+      for (const param of row.parameters ?? []) {
+        const existing = paramsById.get(param.id) ?? { ...param, planned: 0, done: 0, onTime: 0 };
+        paramsById.set(param.id, {
+          ...existing,
+          planned: existing.planned + (param.planned || 0),
+          done: existing.done + (param.done || 0),
+          onTime: existing.onTime + (param.onTime || 0),
+        });
+      }
+    }
+    const parameters = Array.from(paramsById.values()).map(param => ({
+      ...param,
+      gapPercent: param.planned > 0 ? computeGapPercent(param.done, param.planned) : null,
+    }));
+
+    results.push({
+      uid: sample.uid,
+      name: sample.name,
+      department: sample.department,
+      waNumber: sample.waNumber,
+      checklist,
+      delegation,
+      fms,
+      parameters,
+      planned: total.planned,
+      done: total.done,
+      onTime: total.onTime,
+      gapPercent: ms,
+      gapDecimal: gapToDecimal(ms),
+      onTimeGapPercent: total.done > 0 ? computeGapPercent(total.onTime, total.done) : null,
+      weekKey: sample.weekKey,
+      weekStart: sample.weekStart,
+      weekEnd: sample.weekEnd,
+    });
+  }
+
+  return results;
+}
+
 export async function buildMonthlyMisReports(input?: { year?: number; monthIndex0?: number }) {
   const nowKey = indiaDateKey(new Date());
   const year = input?.year ?? Number(nowKey.slice(0, 4));
@@ -74,8 +152,28 @@ export async function buildMonthlyMisReports(input?: { year?: number; monthIndex
     new Date(Date.UTC(year, monthIndex0, 1)),
   );
 
-  const snapshots = await adminGetMisWeeklySnapshots({ year, monthName });
-  return buildMonthlyReportsFromSnapshots(snapshots, year, monthIndex0);
+  // Past weeks are already final — read their frozen snapshot. The week still in progress
+  // (true on the 30th, when this normally sends) is recomputed live here, the same way the
+  // Admin monthly view already does, so the PDF never sends an older, pre-correction number
+  // for whichever week is still open when it goes out.
+  const current = getMisWeekPeriod();
+  const slots = getMonthWeekSlots(year, monthIndex0).filter(slot => slot.weekStart <= current.weekStart);
+  const storedSnapshots = await adminGetMisWeeklySnapshots({ year, monthName, fresh: true });
+
+  const rows: MisPersonScore[] = [];
+  for (const slot of slots) {
+    if (slot.weekStart < current.weekStart) {
+      const stored = storedSnapshots.filter(row => row.weekKey === slot.weekKey);
+      if (stored.length) {
+        rows.push(...stored);
+        continue;
+      }
+    }
+    // Current week, or a past week missing its snapshot — compute it live.
+    rows.push(...await computeMisScoresForWeek(slot.weekStart, slot.weekEnd, { strict: true }));
+  }
+
+  return buildMonthlyReportsFromSnapshots(rows, year, monthIndex0);
 }
 
 function formatReportCaption(report: MisMonthlyPersonReport) {
