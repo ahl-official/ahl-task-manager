@@ -34,12 +34,8 @@ export async function assemblyFetch(url: string, init: RequestInit) {
   return body;
 }
 
-export async function transcribeAudio(
-  audio: File,
-  language: Record<string, unknown> = { language_detection: true },
-) {
-  const audioBuffer = await audio.arrayBuffer();
-
+// Uploads audio and starts a transcription job; returns its id without waiting.
+export async function submitAudio(audioBuffer: ArrayBuffer, language: Record<string, unknown>) {
   const upload = await assemblyFetch(`${ASSEMBLYAI_API_URL}/v2/upload`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -57,10 +53,21 @@ export async function transcribeAudio(
     }),
   });
 
+  return String(transcript.id);
+}
+
+export function getTranscript(id: string) {
+  return assemblyFetch(`${ASSEMBLYAI_API_URL}/v2/transcript/${encodeURIComponent(id)}`, { method: 'GET' });
+}
+
+export async function transcribeAudio(
+  audio: File,
+  language: Record<string, unknown> = { language_detection: true },
+) {
+  const id = await submitAudio(await audio.arrayBuffer(), language);
+
   for (let attempt = 0; attempt < MAX_POLLS; attempt += 1) {
-    const latest = await assemblyFetch(`${ASSEMBLYAI_API_URL}/v2/transcript/${transcript.id}`, {
-      method: 'GET',
-    });
+    const latest = await getTranscript(id);
 
     if (latest.status === 'completed') {
       return {

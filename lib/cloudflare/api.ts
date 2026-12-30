@@ -74,6 +74,19 @@ export async function cfApi<T>(
   return payload.data as T;
 }
 
+/** For audio and other non-JSON bodies: the Worker's response as it is. */
+export async function cfRaw(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!API_URL) throw new CloudflareApiError('CLOUDFLARE_API_URL is not configured', 500);
+  const headers = new Headers(init.headers);
+  if (API_SECRET) headers.set('authorization', `Bearer ${API_SECRET}`);
+  return fetch(`${API_URL.replace(/\/$/, '')}${path}`, {
+    ...init,
+    headers,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+}
+
 export async function cfEnvelope<T>(
   path: string,
   init: RequestInit = {},

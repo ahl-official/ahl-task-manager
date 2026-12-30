@@ -65,6 +65,8 @@ export function parseModelTasks(reply: string): Record<string, unknown>[] {
   return parsed.filter(item => item && typeof item === 'object');
 }
 
+export const MAX_DRAFTS = 200;
+
 export function normalizeDrafts(items: Record<string, unknown>[], team: TeamMember[], recorderUid: string): DraftFields[] {
   return items
     .map(item => {
@@ -81,5 +83,5 @@ export function normalizeDrafts(items: Record<string, unknown>[], team: TeamMemb
       };
     })
     .filter(draft => draft.description)
-    .slice(0, 50);
+    .slice(0, MAX_DRAFTS);
 }

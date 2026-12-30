@@ -72,6 +72,12 @@ export async function routeDrafts(req, env, url) {
   if (url.pathname !== '/drafts' && !url.pathname.startsWith('/drafts/')) return null;
   await ensureDraftsTable(env);
 
+  if (url.pathname.startsWith('/drafts/batch/') && req.method === 'GET') {
+    const batchId = decodeURIComponent(url.pathname.slice('/drafts/batch/'.length));
+    const saved = await env.DB.prepare('SELECT COUNT(*) AS n FROM voice_drafts WHERE batch_id = ?').bind(batchId).first();
+    return json({ success: true, data: { count: saved?.n || 0 } });
+  }
+
   if (url.pathname === '/drafts' && req.method === 'GET') {
     const rows = await env.DB.prepare(
       `SELECT * FROM voice_drafts WHERE status IN ('draft','creating') ORDER BY created_at DESC, position ASC LIMIT 200`,
@@ -81,9 +87,12 @@ export async function routeDrafts(req, env, url) {
 
   if (url.pathname === '/drafts' && req.method === 'POST') {
     const data = await req.json().catch(() => ({}));
-    if (!data.createdBy || !data.batchId || !Array.isArray(data.drafts) || data.drafts.length === 0 || data.drafts.length > 50) {
-      return json({ success: false, error: 'createdBy, batchId and 1-50 drafts are required' }, { status: 400 });
+    if (!data.createdBy || !data.batchId || !Array.isArray(data.drafts) || data.drafts.length === 0 || data.drafts.length > 200) {
+      return json({ success: false, error: 'createdBy, batchId and 1-200 drafts are required' }, { status: 400 });
     }
+    // The phone app retries until it hears back, so a batch must only ever be saved once.
+    const saved = await env.DB.prepare('SELECT COUNT(*) AS n FROM voice_drafts WHERE batch_id = ?').bind(data.batchId).first();
+    if (saved?.n) return json({ success: true, data: { count: saved.n, duplicate: true } });
     const now = nowIso();
     await env.DB.batch(data.drafts.map((draft, position) => env.DB.prepare(
       `INSERT INTO voice_drafts (id, batch_id, position, created_by, status, description, assignee_uid, spoken_assignee, checker_uid, priority, category, due_date, notes, transcript, created_at, updated_at)

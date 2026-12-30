@@ -85,3 +85,8 @@ body {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
   }
 }
+
+/* Phones zoom the page in on fields with text under 16px. */
+@media (max-width: 640px) {
+  input.input, select.input, textarea.input { font-size: 16px; min-height: 44px; }
+}

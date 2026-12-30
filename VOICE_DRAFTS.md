@@ -31,3 +31,14 @@ Menu names differ a little between One UI versions.
 - If the recording fails to send, "Send again" retries while the screen stays open.
   Closing it loses the recording.
 - The login lasts 14 days. After that, log in again.
+
+## Recorder app and developer recordings site
+
+- Test on this PC: double-click `E:\ahl-voice\start.cmd`.
+- The phone uploads each recording, the server saves the audio and then makes the drafts. The phone
+  removes its copy only when both worked; otherwise it keeps it and retries.
+- Developer site: `/dev` on the worker (play, download, delete), opened with `DEV_ADMIN_KEY`.
+  It is separate from the task manager.
+- Phone logs (developer only): `adb logcat -s AHL`.
+- Before deploying: create the R2 bucket, set `DEV_ADMIN_KEY` and uncomment `r2_buckets` in
+  `cloudflare/wrangler.toml`. Without them phone uploads are refused and stay on the phone.

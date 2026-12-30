@@ -5,16 +5,13 @@ import { ASSEMBLYAI_API_KEY, transcribeAudio } from '@/lib/assemblyai';
 import { cfApi } from '@/lib/cloudflare/api';
 import { adminGetAllUsers } from '@/lib/firebase/users';
 import { extractDrafts } from '@/lib/drafts/extract';
+import { MIXED_SPEECH } from '@/lib/drafts/speech';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 // Vercel rejects request bodies above 4.5 MB.
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
-
-// One recording can mix English, Hindi and Marathi. This model switches between them;
-// plain language detection would transcribe everything as a single language.
-const MIXED_SPEECH = { speech_models: ['assemblyai-stt-3-7'], language_codes: ['en', 'hi', 'mr'] };
 
 const fail = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
 
