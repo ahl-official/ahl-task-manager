@@ -501,29 +501,25 @@ export async function routeHelpdesk(req, env, url, helpers) {
       const issue = await env.DB.prepare('SELECT * FROM helpdesk_issues WHERE id = ?').bind(id).first();
       assert(issue, 'Issue not found', 404);
       assert(issue.reporter_uid === actor.uid, 'Only the reporting employee can delete this issue', 403);
-      assert(
-        ['open', 'assigned'].includes(issue.status) && !issue.proposed_at,
-        'Issue can only be deleted before HR proposes a solution',
-        409,
-      );
+      assert(issue.status !== 'deleted', 'Issue is already deleted', 409);
       const task = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
       const now = new Date().toISOString();
       const stmts = [
         env.DB.prepare(
           `UPDATE helpdesk_issues
            SET status = 'deleted', deleted_at = ?, deleted_by = ?, updated_at = ?
-           WHERE id = ? AND status IN ('open', 'assigned')`,
+           WHERE id = ? AND status != 'deleted'`,
         ).bind(now, actor.uid, now, issue.id),
         env.DB.prepare(
           `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
            VALUES (?, ?, 'DELETED', ?, ?, ?, 'deleted', ?, ?)`,
-        ).bind('vh_' + crypto.randomUUID(), issue.id, actor.uid, actor.name || actor.uid, issue.status, 'Soft-deleted by reporting employee', now),
+        ).bind('vh_' + crypto.randomUUID(), issue.id, actor.uid, actor.name || actor.uid, issue.status, 'Deleted by reporting employee', now),
       ];
       if (task) {
         stmts.push(
           env.DB.prepare(
             `UPDATE tasks_current
-             SET status = 'Dead', updated_at = ?
+             SET status = 'Dead', is_deleted = 1, updated_at = ?
              WHERE task_id = ?`,
           ).bind(now, issue.task_id),
           env.DB.prepare(
@@ -627,11 +623,12 @@ export async function routeHelpdesk(req, env, url, helpers) {
       }
 
       if (action === 'accept') {
-        assert(issue.reporter_uid === actorUid, 'Only the original reporting employee can accept the resolution', 403);
-        assert(issue.status === 'solution_proposed', 'Resolution must be proposed before acceptance', 409);
+        assert(issue.reporter_uid === actorUid, 'Only the original reporting employee can close this issue', 403);
+        assert(['open', 'assigned', 'solution_proposed', 'rejected'].includes(issue.status), 'Issue is already resolved or deleted', 409);
 
-        const pausedAtMs = issue.sla_paused_at ? Date.parse(issue.sla_paused_at) : nowMs;
-        const pausedDelta = Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000));
+        const isCurrentlyPaused = issue.sla_timer_state === 'paused' && Boolean(issue.sla_paused_at);
+        const pausedAtMs = isCurrentlyPaused ? Date.parse(issue.sla_paused_at) : nowMs;
+        const pausedDelta = isCurrentlyPaused ? Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000)) : 0;
         const totalPaused = Math.max(0, Number(issue.sla_paused_seconds || 0)) + pausedDelta;
 
         await env.DB.batch([
@@ -639,7 +636,7 @@ export async function routeHelpdesk(req, env, url, helpers) {
             `UPDATE helpdesk_issues
              SET status = 'resolved', accepted_at = ?, sla_timer_state = 'resolved',
                  sla_paused_seconds = ?, push_accepted_status = 'pending', updated_at = ?
-             WHERE id = ? AND status = 'solution_proposed'`,
+             WHERE id = ? AND status IN ('open', 'assigned', 'solution_proposed', 'rejected')`,
           ).bind(now, totalPaused, now, issue.id),
           env.DB.prepare(
             `UPDATE tasks_current
@@ -648,8 +645,8 @@ export async function routeHelpdesk(req, env, url, helpers) {
           ).bind(now, now, issue.task_id),
           env.DB.prepare(
             `INSERT INTO helpdesk_issue_history (id, issue_id, action, actor_uid, actor_name, from_status, to_status, note, created_at)
-             VALUES (?, ?, 'ACCEPTED', ?, ?, 'solution_proposed', 'resolved', ?, ?)`,
-          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, String(d.note || 'Accepted by reporter').trim(), now),
+             VALUES (?, ?, 'ACCEPTED', ?, ?, ?, 'resolved', ?, ?)`,
+          ).bind('vh_' + crypto.randomUUID(), issue.id, actorUid, actorName, issue.status, String(d.note || 'Closed by reporting employee').trim(), now),
         ]);
         const updatedTask = await env.DB.prepare('SELECT * FROM tasks_current WHERE task_id = ?').bind(issue.task_id).first();
         await helpers.adjustTaskCount?.(env, task, updatedTask);
