@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-  if (session.role !== 'admin') return NextResponse.json({ success: false, error: 'Voice drafts are for admins only' }, { status: 403 });
+  if (session.role !== 'admin') return NextResponse.json({ success: false, error: "Sir Voice Drafts are for admins only" }, { status: 403 });
 
   try {
     const body = await req.json();

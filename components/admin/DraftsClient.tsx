@@ -102,7 +102,7 @@ export default function DraftsClient({ team, currentUid }: { team: TeamMember[];
     <div className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Voice Drafts</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">Sir Voice Drafts</h1>
           <p className="mt-0.5 text-sm text-gray-500">Nothing is assigned or sent until you approve it</p>
         </div>
         <Link href="/record" className="btn-primary shrink-0"><Mic size={16} /> Record</Link>

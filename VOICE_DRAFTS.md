@@ -1,4 +1,4 @@
-# Voice Drafts
+# Sir Voice Drafts
 
 An admin records instructions; the app turns them into draft tasks. Drafts appear only in
 the admin panel, where any admin can check and approve them. Nothing is assigned or sent
@@ -40,5 +40,5 @@ Menu names differ a little between One UI versions.
 - Developer site: `/dev` on the worker (play, download, delete), opened with `DEV_ADMIN_KEY`.
   It is separate from the task manager.
 - Phone logs (developer only): `adb logcat -s AHL`.
-- Before deploying: create the R2 bucket, set `DEV_ADMIN_KEY` and uncomment `r2_buckets` in
-  `cloudflare/wrangler.toml`. Without them phone uploads are refused and stay on the phone.
+- Storage: the R2 bucket `ahl-drafts-recording`, bound as `RECORDINGS` in `cloudflare/wrangler.toml`.
+  Without it phone uploads are refused and stay on the phone.

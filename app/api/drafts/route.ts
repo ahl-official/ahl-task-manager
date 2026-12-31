@@ -18,7 +18,7 @@ const fail = (error: string, status: number) => NextResponse.json({ success: fal
 export async function GET() {
   const session = await getSession();
   if (!session) return fail('Unauthorized', 401);
-  if (session.role !== 'admin') return fail('Voice drafts are for admins only', 403);
+  if (session.role !== 'admin') return fail("Sir Voice Drafts are for admins only", 403);
 
   try {
     const drafts = await cfApi('/drafts');
@@ -33,7 +33,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return fail('Unauthorized', 401);
-  if (session.role !== 'admin') return fail('Voice drafts are for admins only', 403);
+  if (session.role !== 'admin') return fail("Sir Voice Drafts are for admins only", 403);
   if (!ASSEMBLYAI_API_KEY) return fail('AssemblyAI API key is not configured', 500);
 
   try {

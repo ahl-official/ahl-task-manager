@@ -112,7 +112,7 @@ public class UploadJob extends JobService {
         if (reply.status == 200 || reply.status == 201) {
             int count = reply.body.getJSONObject("data").getInt("count");
             String message = count == 0 ? "Sent. No tasks found, so the audio is kept in Music/AHL Recordings"
-                    : "Sent. " + count + " tasks are in Voice Drafts";
+                    : "Sent. " + count + " tasks are in Sir Voice Drafts";
             state.put("uploaded", true).put("uploadedAt", System.currentTimeMillis()).put("message", message)
                     .put("bytes", RecordStore.audio(this, id).length());
             // Record success first: if the phone dies here, nothing is sent twice.

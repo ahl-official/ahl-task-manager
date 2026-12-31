@@ -9,13 +9,10 @@ binding = "DB"
 database_name = "ahl_task_manager"
 database_id = "412c329f-70cb-4224-8e4b-35bdbf155fbc"
 
-# Meeting recordings for the developer site (/dev). Before going live:
-#   npx wrangler r2 bucket create ahl-recordings
-#   npx wrangler secret put DEV_ADMIN_KEY
-# then remove the # from the three lines below and deploy.
-# [[r2_buckets]]
-# binding = "RECORDINGS"
-# bucket_name = "ahl-recordings"
+# Meeting recordings for the developer site (/dev), which also needs the DEV_ADMIN_KEY secret.
+[[r2_buckets]]
+binding = "RECORDINGS"
+bucket_name = "ahl-drafts-recording"
 
 [vars]
 APP_ORIGIN = "https://ahl-task-manager.vercel.app"

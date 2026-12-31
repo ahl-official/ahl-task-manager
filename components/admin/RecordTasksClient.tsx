@@ -140,7 +140,7 @@ export default function RecordTasksClient() {
       )}
 
       {(phase === 'idle' || phase === 'failed') && (
-        <Link href="/admin/drafts" className="btn-secondary">View drafts</Link>
+        <Link href="/admin/drafts" className="btn-secondary">View Sir Voice Drafts</Link>
       )}
     </main>
   );
