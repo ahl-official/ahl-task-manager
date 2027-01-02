@@ -53,6 +53,7 @@ public class UploadJob extends JobService {
     /** @return true if something is still waiting and the job should be tried again. */
     private boolean sendAll() {
         RecordStore.tidy(this);
+        fetchKey();
         boolean again = false;
         for (String id : RecordStore.ids(this)) {
             if (id.equals(RecorderService.activeId)) continue;
@@ -68,6 +69,24 @@ public class UploadJob extends JobService {
             try { RecordStore.write(this, id, state); } catch (IOException ignored) { again = true; }
         }
         return again;
+    }
+
+    /**
+     * Once logged in, swaps the 14-day login for this phone's own upload key, so recordings keep
+     * sending after the login ends. If it cannot be fetched now, the login is used and it is tried again.
+     */
+    private void fetchKey() {
+        String base = MainActivity.baseUrl(this);
+        if (MainActivity.phoneKey(this) != null || base.isEmpty()
+                || CookieManager.getInstance().getCookie(base) == null) return;
+        try {
+            Reply reply = post(base + "/api/drafts/phone-key", "application/json", new byte[0]);
+            if (reply.status != 200) return;
+            MainActivity.setPhoneKey(this, reply.body.getJSONObject("data").getString("key"));
+            AppLog.add(this, "This phone now has its own upload key");
+        } catch (IOException | JSONException e) {
+            AppLog.add(this, "Could not get the upload key yet: " + e.getMessage());
+        }
     }
 
     private boolean send(String id, JSONObject state) throws IOException, JSONException {
@@ -166,6 +185,8 @@ public class UploadJob extends JobService {
             con.setRequestProperty("Content-Type", type);
             String cookie = CookieManager.getInstance().getCookie(address);
             if (cookie != null) con.setRequestProperty("Cookie", cookie);
+            String key = MainActivity.phoneKey(this);
+            if (key != null) con.setRequestProperty("Authorization", "Bearer " + key);
             Reply reply = new Reply();
             try {
                 try (OutputStream out = con.getOutputStream()) { out.write(bytes); }

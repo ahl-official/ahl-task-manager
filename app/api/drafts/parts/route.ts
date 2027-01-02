@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/utils/auth';
+import { getUploader } from '@/lib/utils/recorderKey';
 import { ASSEMBLYAI_API_KEY, submitAudio } from '@/lib/assemblyai';
 import { MIXED_SPEECH } from '@/lib/drafts/speech';
 import { cfRaw } from '@/lib/cloudflare/api';
@@ -16,7 +16,7 @@ const fail = (error: string, status: number) => NextResponse.json({ success: fal
 // Saves the audio first, then starts its transcription and returns the id for the phone to keep.
 // The phone deletes its copy only after this has worked for every part.
 export async function POST(req: NextRequest) {
-  const session = await getSession();
+  const session = await getUploader(req);
   if (!session) return fail('Unauthorized', 401);
   if (session.role !== 'admin') return fail("Sir Voice Drafts are for admins only", 403);
   if (!ASSEMBLYAI_API_KEY) return fail('AssemblyAI API key is not configured', 500);

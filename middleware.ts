@@ -16,6 +16,9 @@ const SECRET_OR_ADMIN_API_PATHS = [
 ];
 const SECRET_OR_ADMIN_API_EXACT = ['/api/reminders'];
 
+// The recorder phone sends its own key instead of a cookie; both routes check it themselves.
+const PHONE_KEY_API_EXACT = ['/api/drafts/parts', '/api/drafts/finish'];
+
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
@@ -31,7 +34,8 @@ export function middleware(req: NextRequest) {
 
   if (
     SECRET_OR_ADMIN_API_PATHS.some(p => pathname.startsWith(p)) ||
-    SECRET_OR_ADMIN_API_EXACT.includes(pathname)
+    SECRET_OR_ADMIN_API_EXACT.includes(pathname) ||
+    PHONE_KEY_API_EXACT.includes(pathname)
   ) {
     return NextResponse.next();
   }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/utils/auth';
+import { getUploader } from '@/lib/utils/recorderKey';
 import { getTranscript } from '@/lib/assemblyai';
 import { cfApi } from '@/lib/cloudflare/api';
 import { adminGetAllUsers } from '@/lib/firebase/users';
@@ -14,7 +14,7 @@ const fail = (error: string, status: number) => NextResponse.json({ success: fal
 // pull out the tasks and save them. Safe to call again: a recording is saved only once.
 // 202 means "not ready, ask again"; only 200 and 201 mean the phone's copy is in the drafts.
 export async function POST(req: NextRequest) {
-  const session = await getSession();
+  const session = await getUploader(req);
   if (!session) return fail('Unauthorized', 401);
   if (session.role !== 'admin') return fail("Sir Voice Drafts are for admins only", 403);
 

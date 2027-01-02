@@ -2,6 +2,8 @@ package com.ahl.recorder;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -23,9 +25,20 @@ public class MainActivity extends Activity {
     private EditText address;
     private WebView web;
     private boolean updateShown;
+    // First-run popups: which one is open, and what has been tried or put off this time.
+    private AlertDialog popup;
+    private boolean micDenied, overlayAsked, loginOffered, guidedLogin, putOff;
 
     static String baseUrl(Context c) {
         return c.getSharedPreferences("app", MODE_PRIVATE).getString("url", "https://ahl-task-manager.vercel.app");
+    }
+
+    static String phoneKey(Context c) {
+        return c.getSharedPreferences("app", MODE_PRIVATE).getString("key", null);
+    }
+
+    static void setPhoneKey(Context c, String key) {
+        c.getSharedPreferences("app", MODE_PRIVATE).edit().putString("key", key).apply();
     }
 
     static boolean ready(Context c) {
@@ -45,17 +58,65 @@ public class MainActivity extends Activity {
         address.setText(baseUrl(this));
         page.addView(address);
 
-        button(page, "1. Allow microphone and notifications", () -> requestPermissions(Build.VERSION.SDK_INT >= 33
-                ? new String[] { Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS }
-                : new String[] { Manifest.permission.RECORD_AUDIO }, 1));
-        button(page, "2. Allow the floating bubble", () -> startActivity(new Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
-        button(page, "3. Log in", this::login);
+        button(page, "Log in", this::login);
+        button(page, "Check permissions", () -> { putOff = micDenied = overlayAsked = false; guide(); });
         button(page, "Send waiting recordings now", () -> { save(); UploadJob.schedule(this); });
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(page);
         setContentView(scroll);
+    }
+
+    /** Walks a new install through what it needs, one popup at a time. */
+    private void guide() {
+        if (web != null || putOff || isFinishing() || (popup != null && popup.isShowing())) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (micDenied) {
+                // Android stops showing its own popup after a refusal, so only Settings is left.
+                ask("Microphone is off", "AHL Record cannot record without it. In the next screen, open "
+                        + "Permissions and allow Microphone.", "Open settings",
+                        () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())));
+            } else {
+                ask("Allow recording", "AHL Record needs the microphone to hear the meeting, and "
+                        + "notifications to tell you when tasks are sent.", "Continue",
+                        () -> requestPermissions(Build.VERSION.SDK_INT >= 33
+                                ? new String[] { Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS }
+                                : new String[] { Manifest.permission.RECORD_AUDIO }, 1));
+            }
+        // Android Go phones block this setting, so there is nothing to send them to.
+        } else if (!overlayAsked && !Settings.canDrawOverlays(this)
+                && !getSystemService(ActivityManager.class).isLowRamDevice()) {
+            ask("Show the floating robot", "It shows that the meeting is being recorded. In the next screen, "
+                    + "turn it on for AHL Record, then press back.", "Open settings", () -> {
+                overlayAsked = true;
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri()));
+            });
+        } else if (!loginOffered && !loggedIn()) {
+            loginOffered = guidedLogin = true;
+            login();
+        }
+    }
+
+    private void ask(String title, String message, String yes, Runnable then) {
+        popup = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton(yes, (d, w) -> then.run())
+                .setNegativeButton("Later", (d, w) -> putOff = true)
+                .show();
+    }
+
+    private Uri packageUri() { return Uri.parse("package:" + getPackageName()); }
+
+    private boolean loggedIn() {
+        if (phoneKey(this) != null) return true;
+        String cookie = CookieManager.getInstance().getCookie(baseUrl(this));
+        return cookie != null && cookie.contains("ahl_session=");
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        micDenied = checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
     }
 
     private void button(LinearLayout page, String label, Runnable action) {
@@ -67,6 +128,7 @@ public class MainActivity extends Activity {
 
     private void save() {
         String url = address.getText().toString().trim().replaceAll("/+$", "");
+        if (!url.equals(baseUrl(this))) setPhoneKey(this, null);
         getSharedPreferences("app", MODE_PRIVATE).edit().putString("url", url).apply();
     }
 
@@ -81,7 +143,18 @@ public class MainActivity extends Activity {
                 String cookie = CookieManager.getInstance().getCookie(url);
                 if (cookie != null && cookie.contains("ahl_session=")) {
                     CookieManager.getInstance().flush();
+                    // A new login gets a new key, which replaces one that has stopped working.
+                    if (!url.contains("/login")) setPhoneKey(MainActivity.this, null);
                     UploadJob.schedule(MainActivity.this);
+                    if (guidedLogin && !url.contains("/login")) {
+                        guidedLogin = false;
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("All set")
+                                .setMessage("Tap AHL Record, or press the side button twice, to start recording.")
+                                .setCancelable(false)
+                                .setPositiveButton("Done", (d, w) -> finish())
+                                .show();
+                    }
                 }
             }
         });
@@ -94,8 +167,9 @@ public class MainActivity extends Activity {
         RecordStore.tidy(this);
         RecordStore.copyToPhone(getApplicationContext());
         UploadJob.schedule(this);
+        guide();
         Updates.check(this, () -> {
-            if (web == null && !updateShown && !isFinishing() && Updates.available(this)) {
+            if (web == null && (popup == null || !popup.isShowing()) && !updateShown && !isFinishing() && Updates.available(this)) {
                 updateShown = true;
                 startActivity(new Intent(this, UpdateActivity.class));
             }
