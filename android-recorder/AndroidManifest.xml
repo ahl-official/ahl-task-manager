@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ahl.recorder"
-    android:versionCode="1" android:versionName="0.1">
+    android:versionCode="2" android:versionName="0.2">
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -26,6 +26,8 @@
     <!-- Setup: no icon. Opens by itself the first time, or by holding the AHL Record icon. -->
     <activity android:name=".MainActivity" android:exported="false"
         android:theme="@android:style/Theme.DeviceDefault.Light" />
+    <activity android:name=".UpdateActivity" android:exported="false" android:taskAffinity=""
+        android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     <service android:name=".RecorderService" android:exported="false"
         android:foregroundServiceType="microphone" />
     <service android:name=".UploadJob" android:exported="false"

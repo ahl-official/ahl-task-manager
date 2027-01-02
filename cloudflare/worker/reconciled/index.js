@@ -3,6 +3,7 @@ import { routeReadOptimizations, aggregatePeriods, getCachedRead, cacheRead, inv
 import { routeIdeas } from './ideas.js';
 import { routeDrafts } from './drafts.js';
 import { routeRecordings, routeDevSite } from './recordings.js';
+import { routeAppUpdate } from './app-update.js';
 import { routeTrash, ensureDeletionsTable } from './trash.js';
 import { routeHelpdesk, evaluateHrSlaPenalties, getHrPenaltySummaryMap } from './helpdesk.js';
 var __defProp = Object.defineProperty;
@@ -3704,6 +3705,8 @@ var index_default = {
       if (authRoute) return new Response(authRoute.body, { status: authRoute.status, headers: { ...Object.fromEntries(authRoute.headers), ...corsHeaders(wrappedEnv) } });
       const devSite = await routeDevSite(req, wrappedEnv, url, constantTimeEqual);
       if (devSite) return devSite;
+      const appUpdate = await routeAppUpdate(req, wrappedEnv, url);
+      if (appUpdate) return appUpdate;
       if (!requireSecret(req, wrappedEnv)) return json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders(wrappedEnv) });
       const cached=getCachedRead(req,url);
       if(cached)return new Response(cached.body,{status:cached.status,headers:{...Object.fromEntries(cached.headers),...corsHeaders(wrappedEnv)}});

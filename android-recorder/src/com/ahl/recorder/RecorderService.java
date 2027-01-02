@@ -7,9 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
@@ -20,12 +18,11 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
-import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
 import java.io.IOException;
-import java.util.Locale;
 import java.util.UUID;
 
 /** Records in the foreground, so it carries on with the screen off or another app open. */
@@ -39,8 +36,9 @@ public class RecorderService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaRecorder recorder;
     private PowerManager.WakeLock wakeLock;
-    private TextView bubble;
+    private RobotView bubble;
     private long startedAt;
+    private long lastTapAt;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -101,6 +99,7 @@ public class RecorderService extends Service {
         wakeLock.acquire(MAX_MS + 60_000L);
         startedAt = SystemClock.elapsedRealtime();
         showBubble();
+        Updates.check(this, null);   // ready to offer when the meeting ends
     }
 
     private void showBubble() {
@@ -110,35 +109,36 @@ public class RecorderService extends Service {
             return;
         }
         float dp = getResources().getDisplayMetrics().density;
-        bubble = new TextView(this);
-        bubble.setTextColor(Color.WHITE);
-        bubble.setGravity(Gravity.CENTER);
-        bubble.setTextSize(11);
-        bubble.setContentDescription("Stop recording");
-        GradientDrawable circle = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] { 0xFF4F46E5, 0xFFDB2777 });
-        circle.setCornerRadius(18 * dp);
-        bubble.setBackground(circle);
+        bubble = new RobotView(this);
+        bubble.setContentDescription("Listening. Double tap to stop recording, drag to move");
 
         WindowManager wm = getSystemService(WindowManager.class);
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams((int) (68 * dp), (int) (68 * dp),
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                (int) (RobotView.WIDTH_DP * dp), (int) (RobotView.HEIGHT_DP * dp),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         // Top right corner; x counts inwards from the right edge.
         p.gravity = Gravity.TOP | Gravity.END;
         p.x = (int) (12 * dp);
         p.y = (int) (48 * dp);
+        // Dragging can never push the robot off the screen, where it could not be tapped.
+        int maxX = getResources().getDisplayMetrics().widthPixels - p.width;
+        int maxY = getResources().getDisplayMetrics().heightPixels - p.height;
         float[] down = new float[4];
         bubble.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
                 down[0] = e.getRawX(); down[1] = e.getRawY(); down[2] = p.x; down[3] = p.y;
             } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                p.x = (int) (down[2] - (e.getRawX() - down[0]));
-                p.y = (int) (down[3] + e.getRawY() - down[1]);
+                p.x = Math.max(0, Math.min(maxX, (int) (down[2] - (e.getRawX() - down[0]))));
+                p.y = Math.max(0, Math.min(maxY, (int) (down[3] + e.getRawY() - down[1])));
                 wm.updateViewLayout(bubble, p);
             } else if (e.getAction() == MotionEvent.ACTION_UP
                     && Math.hypot(e.getRawX() - down[0], e.getRawY() - down[1]) < 12 * dp) {
-                finishRecording();
+                // Two quick taps, so that a stray touch cannot end a meeting.
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastTapAt <= ViewConfiguration.getDoubleTapTimeout() + 100) finishRecording();
+                else Toast.makeText(this, "Tap twice to stop", Toast.LENGTH_SHORT).show();
+                lastTapAt = now;
             }
             return true;
         });
@@ -150,12 +150,11 @@ public class RecorderService extends Service {
         @Override public void run() {
             handler.removeCallbacks(this);
             if (bubble == null) return;
-            long s = (SystemClock.elapsedRealtime() - startedAt) / 1000;
-            bubble.setText(String.format(Locale.US, "\uD83C\uDF99\n%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
-            // A gentle pulse shows it is alive.
-            float scale = s % 2 == 0 ? 1f : 0.92f;
-            bubble.animate().scaleX(scale).scaleY(scale).setDuration(900).start();
-            handler.postDelayed(this, 1000);
+            int amplitude = 0;
+            try { if (recorder != null) amplitude = recorder.getMaxAmplitude(); } catch (RuntimeException ignored) { }
+            bubble.update(amplitude, (SystemClock.elapsedRealtime() - startedAt) / 1000);
+            // Ten frames a second is smooth enough and kind to the battery over a long meeting.
+            handler.postDelayed(this, 100);
         }
     };
 
@@ -176,6 +175,7 @@ public class RecorderService extends Service {
                 RecordStore.copyToPhone(getApplicationContext());
                 UploadJob.schedule(this);
                 Toast.makeText(this, "Recording saved on this phone", Toast.LENGTH_LONG).show();
+                Updates.offer(this);
             } else {
                 AppLog.add(this, "Recording had no audio");
                 RecordStore.audio(this, id).delete();

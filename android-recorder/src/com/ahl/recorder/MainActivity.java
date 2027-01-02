@@ -22,9 +22,10 @@ import android.widget.ScrollView;
 public class MainActivity extends Activity {
     private EditText address;
     private WebView web;
+    private boolean updateShown;
 
     static String baseUrl(Context c) {
-        return c.getSharedPreferences("app", MODE_PRIVATE).getString("url", "");
+        return c.getSharedPreferences("app", MODE_PRIVATE).getString("url", "https://ahl-task-manager.vercel.app");
     }
 
     static boolean ready(Context c) {
@@ -93,6 +94,12 @@ public class MainActivity extends Activity {
         RecordStore.tidy(this);
         RecordStore.copyToPhone(getApplicationContext());
         UploadJob.schedule(this);
+        Updates.check(this, () -> {
+            if (web == null && !updateShown && !isFinishing() && Updates.available(this)) {
+                updateShown = true;
+                startActivity(new Intent(this, UpdateActivity.class));
+            }
+        });
     }
 
     @Override protected void onPause() {
